@@ -1,9 +1,9 @@
+
 import { app, BrowserWindow, ipcMain, globalShortcut, dialog } from 'electron';
 // import store from '../renderer/store'
 
 /**
  * Set `__static` path to static files in production
- * https://simulatedgreg.gitbooks.io/electron-vue/content/en/using-static-assets.html
  */
 if (process.env.NODE_ENV !== 'development') {
   global.__static = require('path')
@@ -12,12 +12,11 @@ if (process.env.NODE_ENV !== 'development') {
 }
 
 let mainWindow;
-const winURL = process.env.NODE_ENV === 'development' ? `http://localhost:9080` : `file://${__dirname}/index.html`;
+const winURL = process.env.NODE_ENV === 'development'
+  ? `http://localhost:9080`
+  : `file://${__dirname}/index.html`;
 
 function createWindow() {
-  /**
-   * Initial window options
-   */
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 950,
@@ -28,6 +27,7 @@ function createWindow() {
       devTools: true,
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
+      enableRemoteModule: true,
     },
   });
 
@@ -40,15 +40,26 @@ function createWindow() {
 
 function registerKeyboardShortcuts() {
   globalShortcut.register('CommandOrControl+Left', () => {
-    BrowserWindow.getFocusedWindow().webContents.executeJavaScript('window.history.back()');
+    const window = BrowserWindow.getFocusedWindow();
+    if (window) {
+      window.webContents.executeJavaScript('window.history.back()');
+    }
   });
+
   globalShortcut.register('CommandOrControl+Right', () => {
-    BrowserWindow.getFocusedWindow().webContents.executeJavaScript('window.history.forward()');
+    const window = BrowserWindow.getFocusedWindow();
+    if (window) {
+      window.webContents.executeJavaScript('window.history.forward()');
+    }
   });
+
   globalShortcut.register('CommandOrControl+F', () => {
-    BrowserWindow.getFocusedWindow().webContents.executeJavaScript(`
-      window.dispatchEvent(new Event('open-search'))
-    `);
+    const window = BrowserWindow.getFocusedWindow();
+    if (window) {
+      window.webContents.executeJavaScript(`
+        window.dispatchEvent(new Event('open-search'))
+      `);
+    }
   });
 }
 
@@ -80,14 +91,6 @@ app.on('activate', () => {
   }
 });
 
-/**
- * Auto Updater
- *
- * Uncomment the following code below and install `electron-updater` to
- * support auto updating. Code Signing with a valid certificate is required.
- * https://simulatedgreg.gitbooks.io/electron-vue/content/en/using-electron-builder.html#auto-updating
- */
-
 /*
 import { autoUpdater } from 'electron-updater'
 
@@ -98,4 +101,4 @@ autoUpdater.on('update-downloaded', () => {
 app.on('ready', () => {
   if (process.env.NODE_ENV === 'production') autoUpdater.checkForUpdates()
 })
- */
+*/
