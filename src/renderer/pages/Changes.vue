@@ -61,6 +61,87 @@
     <div v-else class="py-32 mt-8 text-center bg-gray-100 rounded-lg">
       <p class="text-gray-400">אין שינויים</p>
     </div>
+
+    <!-- Conflict dialog -->
+    <div
+      v-if="conflictDialog.active"
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-60"
+    >
+      <div class="w-full max-w-5xl max-h-screen overflow-y-auto bg-white rounded-lg shadow-xl p-6">
+        <h2 class="text-xl font-bold text-gray-900">
+          הדף השתנה באתר
+        </h2>
+
+        <p class="mt-2 text-gray-700">
+          הדף <strong>{{ conflictDialog.title }}</strong>
+          השתנה באתר מאז שהתחלת לערוך אותו, או שלא נשמר בקובץ תוכן מקורי להשוואה.
+        </p>
+
+        <div
+          v-if="conflictDialog.reason"
+          class="p-3 mt-4 text-sm text-yellow-900 bg-yellow-100 rounded"
+        >
+          {{ conflictDialog.reason }}
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 mt-5 md:grid-cols-2">
+          <div>
+            <h3 class="mb-2 font-bold text-gray-800">
+              התוכן העדכני באתר
+            </h3>
+
+            <p class="mb-2 text-sm text-gray-600">
+              כאן תוכל לערוך את הגרסה העדכנית ולשלב בה את השינויים שלך.
+            </p>
+
+            <textarea
+              v-model="conflictDialog.editedContent"
+              class="w-full p-3 font-mono text-sm border border-gray-300 rounded"
+              rows="18"
+              dir="auto"
+            ></textarea>
+          </div>
+
+          <div>
+            <h3 class="mb-2 font-bold text-gray-800">
+              התוכן שהגיע בקובץ
+            </h3>
+
+            <p class="mb-2 text-sm text-gray-600">
+              זהו התוכן שהמשתמש ערך. אפשר להעתיק ממנו קטעים ולשלב אותם בתוכן שמימין.
+            </p>
+
+            <pre
+              class="w-full p-3 overflow-auto text-sm border border-gray-300 rounded bg-gray-50"
+              style="height: 440px; white-space: pre-wrap; direction: auto;"
+            >{{ conflictDialog.importedContent }}</pre>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap justify-end gap-2 mt-5">
+          <button
+            @click="resolveConflict('skip')"
+            class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 rounded hover:bg-gray-300"
+          >
+            דלג על הדף
+          </button>
+
+          <button
+            @click="resolveConflict('overwrite')"
+            class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded hover:bg-red-500"
+          >
+            דרוס והעלה את התוכן מהקובץ
+          </button>
+
+          <button
+            @click="resolveConflict('edit')"
+            class="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded hover:bg-green-500"
+          >
+            העלה את התוכן שערכתי כאן
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -91,6 +172,15 @@ export default {
         currentTitle: '',
         total: 0,
         done: 0,
+      },
+
+      conflictDialog: {
+        active: false,
+        title: '',
+        reason: '',
+        importedContent: '',
+        editedContent: '',
+        resolve: null,
       },
     };
   },
@@ -155,6 +245,14 @@ export default {
             title: change.title,
             summary: change.summary || '',
             updatedAt: change.updatedAt || null,
+
+            // התוכן המקורי שממנו התחילה העריכה.
+            // הוא נדרש כדי לזהות התנגשויות מול האתר.
+            baseContent:
+              typeof change.baseContent === 'string'
+                ? change.baseContent
+                : null,
+
             content: change.article.content,
           })),
         };
@@ -181,16 +279,64 @@ export default {
           'utf8'
         );
 
-        window.alert(
+        const missingBase = exportData.changes.filter(
+          change => typeof change.baseContent !== 'string'
+        ).length;
+
+        let message =
           'קובץ השינויים נוצר בהצלחה!\n\n' +
           'משתמש: ' + user.name + '\n' +
-          'מספר דפים: ' + exportData.changes.length +
-          '\n\nאפשר להעביר את הקובץ למנהל האתר.'
-        );
+          'מספר דפים: ' + exportData.changes.length;
+
+        if (missingBase) {
+          message +=
+            '\n\nשים לב: ל-' + missingBase +
+            ' דפים אין תוכן מקורי להשוואה. בעת הייבוא תידרש החלטה ידנית לגביהם.';
+        }
+
+        message += '\n\nאפשר להעביר את הקובץ למנהל האתר.';
+
+        window.alert(message);
 
       } catch (err) {
         console.error(err);
         window.alert('שגיאה בייצוא:\n' + err.message);
+      }
+    },
+
+    // =====================================
+    // CONFLICT DIALOG
+    // =====================================
+
+    askConflict(change, currentContent, reason) {
+      return new Promise(resolve => {
+        this.conflictDialog = {
+          active: true,
+          title: change.title,
+          reason: reason || '',
+          importedContent: change.content,
+          editedContent:
+            typeof currentContent === 'string'
+              ? currentContent
+              : '',
+          resolve,
+        };
+      });
+    },
+
+    resolveConflict(decision) {
+      const resolver = this.conflictDialog.resolve;
+
+      const result = {
+        decision,
+        content: this.conflictDialog.editedContent,
+      };
+
+      this.conflictDialog.active = false;
+      this.conflictDialog.resolve = null;
+
+      if (resolver) {
+        resolver(result);
       }
     },
 
@@ -278,6 +424,7 @@ export default {
           'שם המשתמש שביצע את העריכות: ' + data.user.name + '\n' +
           'מספר הדפים: ' + data.changes.length +
           '\n\nהשינויים יועלו תחת חשבון המשתמש המופיע בקובץ.' +
+          '\n\nלפני העלאת כל דף תיבדק הגרסה העדכנית באתר.' +
           '\n\nהאם להמשיך?'
         );
 
@@ -285,32 +432,100 @@ export default {
 
         this.progress = {
           active: true,
-          label: 'מעלה שינויים מיובאים',
+          label: 'בודק ומעלה שינויים מיובאים',
           currentTitle: 'מתחבר לחשבון המשתמש...',
           total: data.changes.length,
           done: 0,
         };
 
+        let uploaded = 0;
+        let skipped = 0;
         let uploadError = null;
 
         try {
-          // Create a separate connection for the imported user's account.
-          // This does not change the manager's existing connection.
+          // חיבור נפרד לחשבון המשתמש שבקובץ.
+          // החיבור הרגיל של המנהל אינו משתנה.
           const importSession = await this.$wiki.createSession(
             data.user.name,
             data.user.password
           );
 
-          // Upload every changed page using the separate connection.
+          if (
+            !this.$wiki ||
+            typeof this.$wiki.getArticle !== 'function'
+          ) {
+            throw new Error(
+              'לא נמצאה אפשרות לקרוא את הגרסה העדכנית של הדפים מהאתר.'
+            );
+          }
+
           for (const change of data.changes) {
             this.progress.currentTitle = change.title;
 
-            await importSession.edit(
-              change.title,
-              change.content,
-              change.summary,
-              false
+            // קריאת התוכן העדכני מהאתר.
+            const currentContent = await this.$wiki.getArticle(
+              change.title
             );
+
+            if (typeof currentContent !== 'string') {
+              throw new Error(
+                'לא ניתן לקרוא את תוכן הדף מהאתר: ' + change.title
+              );
+            }
+
+            let contentToUpload = change.content;
+            let shouldUpload = true;
+
+            const hasBaseContent =
+              typeof change.baseContent === 'string';
+
+            const hasConflict =
+              !hasBaseContent ||
+              currentContent !== change.baseContent;
+
+            if (hasConflict) {
+              let reason;
+
+              if (!hasBaseContent) {
+                reason =
+                  'בקובץ הזה לא נשמר התוכן המקורי של הדף. ' +
+                  'לכן אי אפשר לדעת אם הדף השתנה באתר מאז תחילת העריכה. ' +
+                  'בחר כיצד להמשיך.';
+              } else {
+                reason =
+                  'התוכן באתר שונה מהתוכן המקורי שממנו התחילה העריכה. ' +
+                  'כדי למנוע מחיקת שינויים של אחרים, ההעלאה נעצרה עד לבחירתך.';
+              }
+
+              const decision = await this.askConflict(
+                change,
+                currentContent,
+                reason
+              );
+
+              if (decision.decision === 'skip') {
+                shouldUpload = false;
+                skipped++;
+              } else if (decision.decision === 'overwrite') {
+                contentToUpload = change.content;
+              } else if (decision.decision === 'edit') {
+                contentToUpload = decision.content;
+              } else {
+                shouldUpload = false;
+                skipped++;
+              }
+            }
+
+            if (shouldUpload) {
+              await importSession.edit(
+                change.title,
+                contentToUpload,
+                change.summary,
+                false
+              );
+
+              uploaded++;
+            }
 
             this.progress.done++;
           }
@@ -325,8 +540,10 @@ export default {
 
         if (uploadError) {
           window.alert(
-            'אירעה שגיאה בהעלאת השינויים.\n\n' +
-            'דפים שהועלו בהצלחה: ' + this.progress.done +
+            'אירעה שגיאה בתהליך הייבוא.\n\n' +
+            'דפים שהועלו בהצלחה: ' + uploaded +
+            '\nדפים שדולגו: ' + skipped +
+            '\nדפים שעובדו: ' + this.progress.done +
             ' מתוך ' + data.changes.length +
             '\n\nהשגיאה:\n' + uploadError.message +
             '\n\nיש לבדוק את הדפים שהועלו לפני ניסיון חוזר.'
@@ -335,9 +552,11 @@ export default {
         }
 
         window.alert(
-          'הייבוא הסתיים בהצלחה!\n\n' +
+          'תהליך הייבוא הסתיים.\n\n' +
           'משתמש: ' + data.user.name +
-          '\nמספר דפים שהועלו: ' + this.progress.done
+          '\nדפים שהועלו: ' + uploaded +
+          '\nדפים שדולגו: ' + skipped +
+          '\nסה"כ דפים: ' + data.changes.length
         );
 
       } catch (err) {
