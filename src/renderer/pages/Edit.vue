@@ -1,3 +1,4 @@
+
 <template>
   <div class="py-8">
     <p class="text-gray-600">כאן אפשר לערוך דף ויקי גם אופליין</p>
@@ -111,6 +112,7 @@ export default {
       this.$electron.shell.openExternal(link);
     },
     ...mapActions('Articles', ['getArticle', 'getChange', 'deleteChange', 'update']),
+
     async showArticle() {
       const article = await this.getArticle(this.$route.params.id);
 
@@ -120,8 +122,10 @@ export default {
         this.refreshChange();
       }
     },
+
     async refreshChange() {
       let change = await this.getChange(this.article.id);
+
       if (change) {
         this.change = change;
         this.summary.message = this.change.summary;
@@ -129,9 +133,19 @@ export default {
         this.change = undefined;
       }
     },
+
     async saveChangesLocal() {
       if (!this.summary.message) return;
+
       this.summary.show = false;
+
+      // Preserve the original content from before the first local edit.
+      // On later edits, keep the same original base content.
+      const baseContent = this.change &&
+        typeof this.change.baseContent === 'string'
+          ? this.change.baseContent
+          : this.article.content;
+
       this.update({
         article: {
           id: this.article.id,
@@ -142,32 +156,55 @@ export default {
           id: this.article.id,
           summary: this.summary.message,
           updatedAt: new Date(),
+          baseContent: baseContent,
         },
       });
-      this.refreshChange();
+
+      await this.refreshChange();
     },
+
     cancelChanges() {
       this.summary.show = false;
     },
+
     async syncWikiArticle() {
       await this.saveChangesLocal();
+
       try {
-        const loginResult = await this.$wiki.logIn(this.auth.user.name, this.auth.user.password);
-        const editResult = await this.$wiki.edit(this.title, this.wikitext, this.summary.message, false);
-        await this.deleteChange({ id: this.change.id, force: true }); // delete the local change after uploading
+        const loginResult = await this.$wiki.logIn(
+          this.auth.user.name,
+          this.auth.user.password
+        );
+
+        const editResult = await this.$wiki.edit(
+          this.title,
+          this.wikitext,
+          this.summary.message,
+          false
+        );
+
+        await this.deleteChange({
+          id: this.change.id,
+          force: true,
+        });
+
         this.refreshChange();
+
         console.log({ loginResult, editResult });
         window.alert('העמוד נשמר בהצלחה!');
       } catch (err) {
         console.error(err);
+        window.alert('שגיאה בשמירת העמוד: ' + err.message);
       }
     },
   },
+
   watch: {
     $route(to, from) {
       this.showArticle();
     },
   },
+
   async mounted() {
     this.showArticle();
   },
