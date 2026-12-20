@@ -42,7 +42,22 @@ export default class wikiAPI {
    * @param {boolean} minor - If it's a minor edit
    */
   edit = util.promisify(this.Bot.edit).bind(this.Bot);
+  // Create an independent connection for importing changes
+  createSession = async (username, password) => {
+    const bot = new Bot({
+      protocol: 'https',
+      server: 'wiki.jewishbooks.org.il',
+      path: '/mediawiki',
+      port: 443,
+      debug: true,
+    });
 
+    await util.promisify(bot.logIn).bind(bot)(username, password);
+
+    return {
+      edit: util.promisify(bot.edit).bind(bot),
+    };
+  };
   /**
    * Get all Talk pages in the wiki
    */
