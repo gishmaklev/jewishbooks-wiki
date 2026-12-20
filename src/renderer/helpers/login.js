@@ -1,8 +1,12 @@
+
 const openLoginWindow = () => {
   const winURL =
-    process.env.NODE_ENV === 'development' ? `http://localhost:9080#login` : `file://${__dirname}/index.html#login`;
+    process.env.NODE_ENV === 'development'
+      ? `http://localhost:9080#login`
+      : `file://${__dirname}/index.html#login`;
 
   const { BrowserWindow } = require('electron').remote;
+
   const win = new BrowserWindow({
     resizable: false,
     title: 'Login',
@@ -16,6 +20,7 @@ const openLoginWindow = () => {
       devTools: false,
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
+      enableRemoteModule: true,
     },
   });
 
