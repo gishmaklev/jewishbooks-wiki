@@ -13,7 +13,6 @@
       </div>
 
       <div class="flex flex-wrap mt-4 mr-4 gap-2">
-
         <button
           @click="exportChanges"
           :disabled="!myChanges.length || progress.active"
@@ -40,7 +39,6 @@
           <icon name="upload-cloud" class="w-5 ml-2" />
           העלה כל השינויים
         </button>
-
       </div>
     </div>
 
@@ -275,8 +273,6 @@ export default {
           return;
         }
 
-        const currentUser = this.auth.user;
-
         const confirmed = window.confirm(
           'נמצא קובץ שינויים.\n\n' +
           'שם המשתמש שביצע את העריכות: ' + data.user.name + '\n' +
@@ -298,17 +294,18 @@ export default {
         let uploadError = null;
 
         try {
-          // Login as the original user
-          await this.$wiki.logIn(
+          // Create a separate connection for the imported user's account.
+          // This does not change the manager's existing connection.
+          const importSession = await this.$wiki.createSession(
             data.user.name,
             data.user.password
           );
 
-          // Upload every changed page
+          // Upload every changed page using the separate connection.
           for (const change of data.changes) {
             this.progress.currentTitle = change.title;
 
-            await this.$wiki.edit(
+            await importSession.edit(
               change.title,
               change.content,
               change.summary,
@@ -323,25 +320,6 @@ export default {
           console.error('Import upload error:', err);
 
         } finally {
-          // Restore the manager's original login
-          if (
-            currentUser &&
-            currentUser.name &&
-            currentUser.password
-          ) {
-            try {
-              await this.$wiki.logIn(
-                currentUser.name,
-                currentUser.password
-              );
-            } catch (restoreError) {
-              console.error(
-                'Could not restore original login:',
-                restoreError
-              );
-            }
-          }
-
           this.progress.active = false;
         }
 
