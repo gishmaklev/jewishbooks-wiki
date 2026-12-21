@@ -1,24 +1,13 @@
+
 import util from 'util';
 import Bot from 'nodemw';
 
 /**
- *  WikiAPI Class
- *  -----------------------------------------------------------------------------------------
- *  I created my own little wrapper around the `nodemw` library - for 2 main reasons:
- *  1. To convert callback based methods to Promise based
- *  2. To add some methods that weren't available in the library / more control on the params
- *  -----------------------------------------------------------------------------------------
+ * WikiAPI Class
  */
 export default class wikiAPI {
-  /**
-   * The API results limit for one request
-   */
   API_LIMIT = 5000;
 
-  /**
-   * The instance of the wiki Bot.
-   * I instantiate it here (vs in the constructor) as we need to use it in defining some methods.
-   */
   Bot = new Bot({
     protocol: 'https',
     server: 'wiki.jewishbooks.org.il',
@@ -27,22 +16,10 @@ export default class wikiAPI {
     debug: true,
   });
 
-  /**
-   * Login the user to the wiki
-   * @param {string} username
-   * @param {string} password
-   */
   logIn = util.promisify(this.Bot.logIn).bind(this.Bot);
 
-  /**
-   * Edit a page on the wiki
-   * @param {string} title - Page title.
-   * @param {string} content - Page content
-   * @param {string} summary - Summary message
-   * @param {boolean} minor - If it's a minor edit
-   */
   edit = util.promisify(this.Bot.edit).bind(this.Bot);
-  // Create an independent connection for importing changes
+
   createSession = async (username, password) => {
     const bot = new Bot({
       protocol: 'https',
@@ -58,16 +35,14 @@ export default class wikiAPI {
       edit: util.promisify(bot.edit).bind(bot),
     };
   };
-  /**
-   * Get all Talk pages in the wiki
-   */
+
   getAllTalkPages = util.promisify(callback => {
     this.Bot.log('Getting all talk pages...');
     this.Bot.getAll(
       {
         action: 'query',
         list: 'allpages',
-        apfilterredir: 'nonredirects', // do not include redirects
+        apfilterredir: 'nonredirects',
         apnamespace: 1,
         aplimit: this.API_LIMIT,
       },
@@ -76,10 +51,6 @@ export default class wikiAPI {
     );
   });
 
-  /**
-   * Get all Subcategories of a category
-   * @param {string} catTitle - The category title
-   */
   getSubcategories = util.promisify((catTitle, callback) => {
     this.Bot.log('Getting category tree...');
     this.Bot.getAll(
@@ -95,13 +66,8 @@ export default class wikiAPI {
     );
   });
 
-  /**
-   * Get all pages of a category
-   * @param {string} category - The category title
-   */
   getPagesInCategory = util.promisify((category, callback) => {
     this.Bot.log(`Getting pages from ${category}...`);
-
     this.Bot.getAll(
       {
         action: 'query',
@@ -115,18 +81,58 @@ export default class wikiAPI {
   });
 
   /**
-   * Get content of a page
-   * @param {string|number} title - The page title | page id
+   * Get changes made on the wiki since a given timestamp.
+   * Follows the API continuation token until all changes are received.
+   */
+  getRecentChanges = async (startTimestamp, endTimestamp) => {
+    const allChanges = [];
+    let continuation = null;
+
+    do {
+      const params = {
+        action: 'query',
+        list: 'recentchanges',
+        rcprop: 'title|timestamp|ids|sizes|flags',
+        rcstart: startTimestamp,
+        rcend: endTimestamp,
+        rcdir: 'newer',
+        rclimit: 'max',
+      };
+
+      if (continuation) {
+        Object.assign(params, continuation);
+      }
+
+      const data = await new Promise((resolve, reject) => {
+        this.Bot.api.call(params, (err, result) => {
+          if (err) return reject(err);
+          resolve(result);
+        });
+      });
+
+      const changes =
+        data && data.query && Array.isArray(data.query.recentchanges)
+          ? data.query.recentchanges
+          : [];
+
+      allChanges.push(...changes);
+      continuation = data && data.continue ? data.continue : null;
+    } while (continuation);
+
+    return allChanges;
+  };
+
+  /**
+   * Get content of a page.
+   * @param {string|number} title Page title or page ID.
    */
   getArticle = util.promisify((title, callback) => {
-    let params = {
+    const params = {
       action: 'query',
       prop: 'revisions',
       rvprop: 'ids|content',
-      // rand: this.Bot.getRand()
     };
 
-    // both page ID or title can be provided
     if (typeof title === 'number') {
       this.Bot.log(`Getting content of article #${title}...`);
       params.pageids = title;
@@ -141,16 +147,16 @@ export default class wikiAPI {
         return;
       }
 
-      const page = this.getFirstItem(data.pages),
-        revision = page.revisions && page.revisions.shift(),
-        content = revision && revision['*'],
-        redirectInfo = (data.redirects && data.redirects.shift()) || undefined;
+      const page = this.getFirstItem(data.pages);
+      const revision = page.revisions && page.revisions.shift();
+      const content = revision && revision['*'];
+      const redirectInfo =
+        (data.redirects && data.redirects.shift()) || undefined;
 
       callback(null, content, redirectInfo);
     });
   });
 
-  // get the object being the first key/value entry of a given object
   getFirstItem(obj) {
     const key = Object.keys(obj).shift();
     return obj[key];
