@@ -1,3 +1,4 @@
+
 <template>
   <div>
     <div class="md:flex md:items-center md:justify-between">
@@ -12,8 +13,9 @@
         <span class="mr-3 rounded-md shadow-sm">
           <button
             @click="downloadSelectedCategoryPages"
+            :disabled="!online || !hasSelectedCategories || progress.active"
             :class="[
-              online && hasSelectedCategories
+              online && hasSelectedCategories && !progress.active
                 ? 'bg-indigo-600 hover:bg-indigo-500 focus:outline-none focus:shadow-outline-indigo focus:border-indigo-700 active:bg-indigo-700'
                 : 'bg-indigo-100',
             ]"
@@ -35,6 +37,10 @@
       class="mt-4"
     />
 
+    <p v-if="message" class="mt-3 text-sm text-gray-600">
+      {{ message }}
+    </p>
+
     <tree-view
       :categories="categories"
       @download-category="downloadCategory"
@@ -52,80 +58,166 @@ import TreeView from '../components/TreeView';
 
 export default {
   name: 'Home',
-  components: { TreeView, TaskProgress },
+
+  components: {
+    TreeView,
+    TaskProgress,
+  },
+
   data() {
     return {
       categories: this.$jewishBooks.categoryTree,
+
       progress: {
         active: false,
         currentTitle: '',
         total: 0,
         done: 0,
       },
+
+      message: '',
     };
   },
+
   computed: {
     ...mapState('Articles', ['articles']),
     ...mapState('App', ['online']),
+
     hasSelectedCategories() {
-      return this.categories.filter(cat => cat.selected).length;
+      return this.categories.some(cat => cat.selected);
     },
   },
 
   methods: {
     ...mapActions('Articles', ['store']),
+
     downloadCategory(category) {
       this.downloadCategoryPages([category]);
     },
+
     downloadSelectedCategoryPages() {
       const categories = this.categories.filter(cat => cat.selected);
       this.downloadCategoryPages(categories);
     },
+
     async downloadCategoryPages(categories) {
-      let pageIds = categories
-        .reduce(flat, [])
-        .filter(c => c.type == 'page')
-        .map(c => c.pageid); // maybe add the title? 🤔
+      if (this.progress.active || !this.online) return;
 
-      pageIds = [...new Set(pageIds)]; // remove duplicates
+      // איסוף כל הדפים מהקטגוריות שנבחרו
+      const pageIds = [
+        ...new Set(
+          categories
+            .reduce(flat, [])
+            .filter(item => item.type === 'page')
+            .map(item => item.pageid)
+            .filter(id => id !== undefined && id !== null)
+        ),
+      ];
 
-      console.log(`Downloading ${pageIds.length} pages...`);
+      // בדיקה אילו דפים כבר שמורים במחשב
+      const savedIds = new Set(
+        this.articles.map(article => String(article.id))
+      );
+
+      // הורדת דפים חדשים בלבד
+      const pagesToDownload = pageIds.filter(
+        pageId => !savedIds.has(String(pageId))
+      );
+
+      const skipped = pageIds.length - pagesToDownload.length;
+
+      if (pagesToDownload.length === 0) {
+        this.message = skipped
+          ? `כל ${skipped} הדפים כבר שמורים במחשב. לא נדרשה הורדה.`
+          : 'לא נמצאו דפים להורדה.';
+        return;
+      }
+
+      this.message = '';
+
       this.progress = {
         active: true,
         currentTitle: 'מתחיל...',
-        total: pageIds.length,
+        total: pagesToDownload.length,
         done: 0,
       };
 
-      for (const pageId of pageIds) {
-        this.progress.currentTitle = this.$jewishBooks.pages.find(p => p.pageid == pageId).title;
-        this.progress.done++;
-        const pageContent = await this.$wiki.getArticle(pageId);
-        this.store({
-          id: pageId,
-          content: pageContent,
-        });
-      }
-      this.progress.active = false;
+      let downloaded = 0;
+      let failed = 0;
 
-      function flat(r, a) {
-        var b = {};
-        Object.keys(a).forEach(k => {
-          if (k !== 'subcats') {
-            b[k] = a[k];
+      try {
+        for (const pageId of pagesToDownload) {
+          const page = this.$jewishBooks.pages.find(
+            item => String(item.pageid) === String(pageId)
+          );
+
+          this.progress.currentTitle = page
+            ? page.title
+            : `דף מספר ${pageId}`;
+
+          try {
+            // בדיקה נוספת לפני הפנייה לאתר
+            const alreadySaved = this.articles.some(
+              article => String(article.id) === String(pageId)
+            );
+
+            if (alreadySaved) {
+              this.progress.done++;
+              continue;
+            }
+
+            const pageContent = await this.$wiki.getArticle(pageId);
+
+            if (pageContent === undefined || pageContent === null) {
+              throw new Error('לא התקבל תוכן מהאתר');
+            }
+
+            await this.store({
+              id: pageId,
+              content: pageContent,
+            });
+
+            downloaded++;
+          } catch (error) {
+            failed++;
+            console.error(`Failed downloading page ${pageId}:`, error);
           }
-        });
-        r.push(b);
-        if (Array.isArray(a.subcats)) {
-          return a.subcats.reduce(flat, r);
+
+          this.progress.done++;
         }
-        return r;
+      } finally {
+        this.progress.active = false;
       }
+
+      this.message =
+        `ההורדה הסתיימה. הורדו ${downloaded} דפים.` +
+        (skipped ? ` דולגו ${skipped} דפים שכבר שמורים.` : '') +
+        (failed ? ` ההורדה נכשלה עבור ${failed} דפים.` : '');
     },
+
     checkCategory(e) {
       this.$set(this.categories[e.i], 'selected', e.value);
     },
   },
+
   async mounted() {},
 };
+
+function flat(result, item) {
+  const current = {};
+
+  Object.keys(item).forEach(key => {
+    if (key !== 'subcats') {
+      current[key] = item[key];
+    }
+  });
+
+  result.push(current);
+
+  if (Array.isArray(item.subcats)) {
+    return item.subcats.reduce(flat, result);
+  }
+
+  return result;
+}
 </script>
