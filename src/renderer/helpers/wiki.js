@@ -4,10 +4,10 @@ import Bot from 'nodemw';
 
 const EDIT_SUMMARY_SUFFIX = "הועלה על ידי משתמשי 'סטנדר'";
 const MAX_EDIT_SUMMARY_LENGTH = 255;
+const ARTICLES_BATCH_SIZE = 50;
 
 /**
  * מוסיף תקציר קבוע לכל עריכה שמבוצעת דרך סטנדר.
- * שומר על התקציר המקורי ומונע הוספה כפולה.
  */
 function createEditMethod(bot) {
   const originalEdit = util.promisify(bot.edit).bind(bot);
@@ -43,9 +43,6 @@ function createEditMethod(bot) {
   };
 }
 
-/**
- * WikiAPI Class
- */
 export default class wikiAPI {
   API_LIMIT = 5000;
 
@@ -59,7 +56,6 @@ export default class wikiAPI {
 
   logIn = util.promisify(this.Bot.logIn).bind(this.Bot);
 
-  // כל עריכה דרך המופע הזה מקבלת תקציר קבוע.
   edit = createEditMethod(this.Bot);
 
   createSession = async (username, password) => {
@@ -74,7 +70,6 @@ export default class wikiAPI {
     await util.promisify(bot.logIn).bind(bot)(username, password);
 
     return {
-      // גם עריכות באמצעות חיבור זמני מקבלות את התקציר הקבוע.
       edit: createEditMethod(bot),
     };
   };
@@ -125,8 +120,6 @@ export default class wikiAPI {
 
   /**
    * קבלת כל השינויים באתר מאז תאריך מסוים.
-   * מטפל נכון בתשובת nodemw 0.13.0
-   * ועובר על כל דפי ההמשך באמצעות continuation.
    */
   getRecentChanges = async (startTimestamp, endTimestamp) => {
     const allChanges = [];
@@ -159,8 +152,6 @@ export default class wikiAPI {
         });
       });
 
-      // ב-nodemw 0.13.0 הארגומנט השני הוא data.query,
-      // ולא התשובה הגולמית שמכילה data.query.
       const changes =
         response.info &&
         Array.isArray(response.info.recentchanges)
@@ -168,8 +159,6 @@ export default class wikiAPI {
           : [];
 
       allChanges.push(...changes);
-
-      // הארגומנט השלישי מכיל את אסימון ההמשך.
       continuation = response.next || null;
     } while (continuation);
 
@@ -177,8 +166,97 @@ export default class wikiAPI {
   };
 
   /**
-   * קבלת תוכן של דף.
-   * @param {string|number} title כותרת הדף או מזהה הדף.
+   * קבלת תוכן של מספר דפים בפנייה אחת.
+   *
+   * MediaWiki מאפשר לקבל עד 50 מזהי דפים בפנייה
+   * למשתמשים רגילים. הפונקציה מחלקת אוטומטית
+   * רשימה גדולה לקבוצות של 50.
+   *
+   * התוצאה היא מערך של:
+   * { id, title, content }
+   */
+  getArticles = async pageIds => {
+    if (!Array.isArray(pageIds) || pageIds.length === 0) {
+      return [];
+    }
+
+    const uniqueIds = [
+      ...new Set(
+        pageIds
+          .filter(id => id !== undefined && id !== null)
+          .map(id => String(id))
+      ),
+    ];
+
+    const results = [];
+
+    for (
+      let index = 0;
+      index < uniqueIds.length;
+      index += ARTICLES_BATCH_SIZE
+    ) {
+      const batch = uniqueIds.slice(
+        index,
+        index + ARTICLES_BATCH_SIZE
+      );
+
+      const params = {
+        action: 'query',
+        prop: 'revisions',
+        pageids: batch.join('|'),
+        rvprop: 'ids|content',
+        rvslots: 'main',
+      };
+
+      const response = await new Promise((resolve, reject) => {
+        this.Bot.api.call(params, (err, info) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+
+          resolve(info);
+        });
+      });
+
+      const pages = response && response.pages
+        ? response.pages
+        : {};
+
+      Object.keys(pages).forEach(key => {
+        const page = pages[key];
+
+        if (!page || !page.revisions || !page.revisions.length) {
+          return;
+        }
+
+        const revision = page.revisions[0];
+
+        let content;
+
+        if (revision.slots && revision.slots.main) {
+          content = revision.slots.main['*'];
+        } else {
+          content = revision['*'];
+        }
+
+        if (content === undefined || content === null) {
+          return;
+        }
+
+        results.push({
+          id: page.pageid,
+          title: page.title,
+          content,
+        });
+      });
+    }
+
+    return results;
+  };
+
+  /**
+   * קבלת תוכן של דף בודד.
    */
   getArticle = util.promisify((title, callback) => {
     const params = {
