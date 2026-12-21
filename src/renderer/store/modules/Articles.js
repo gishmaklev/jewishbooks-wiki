@@ -1,3 +1,4 @@
+
 const electron = require('electron').remote;
 
 const state = {
@@ -10,60 +11,100 @@ const mutations = {
   CREATE_ARTICLE(state, article) {
     state.articles.push(article);
   },
+
   UPDATE_ARTICLE(state, article) {
-    state.articles = [...state.articles.filter(a => a.id != article.id), article];
+    state.articles = [
+      ...state.articles.filter(a => String(a.id) !== String(article.id)),
+      article,
+    ];
   },
+
   DELETE_ARTICLE(state, id) {
-    state.articles = state.articles.filter(a => a.id != id);
+    state.articles = state.articles.filter(
+      a => String(a.id) !== String(id)
+    );
   },
 
   // CHANGES
   UPDATE_OR_CREATE_CHANGE(state, change) {
-    state.changes = [...state.changes.filter(c => c.id != change.id), change];
+    state.changes = [
+      ...state.changes.filter(c => String(c.id) !== String(change.id)),
+      change,
+    ];
   },
+
   DELETE_CHANGE(state, id) {
-    state.changes = state.changes.filter(c => c.id != id);
+    state.changes = state.changes.filter(
+      c => String(c.id) !== String(id)
+    );
   },
 };
 
 const actions = {
   // ARTICLES
+
   getArticle: ({ state }, id) => {
-    return state.articles.find(a => a.id == id);
+    return state.articles.find(
+      a => String(a.id) === String(id)
+    );
   },
-  async store({ dispatch, commit }, article) {
-    return new Promise(async (resolve, reject) => {
-      if (await dispatch('getArticle', article.id)) return; // it's already saved
-      commit('CREATE_ARTICLE', article);
-      resolve();
-    });
+
+  async store({ state, commit }, article) {
+    // אם הדף כבר שמור, לא שומרים אותו פעם נוספת
+    const existing = state.articles.find(
+      a => String(a.id) === String(article.id)
+    );
+
+    if (existing) {
+      return existing;
+    }
+
+    const articleToStore = {
+      ...article,
+      downloadedAt: article.downloadedAt || new Date().toISOString(),
+    };
+
+    commit('CREATE_ARTICLE', articleToStore);
+
+    return articleToStore;
   },
+
   update({ commit }, { article, change }) {
     commit('UPDATE_OR_CREATE_CHANGE', change);
     commit('UPDATE_ARTICLE', article);
   },
+
   destroy({ commit }, id) {
     electron.dialog
       .showMessageBox(electron.getCurrentWindow(), {
         type: 'warning',
         buttons: ['Cancel', 'Delete'],
         defaultId: 0,
-        title: `מחק עמוד`,
-        message: `האם אתה בטוח שברצונך למחוק עמוד זה מהמחשב שלך?`,
+        title: 'מחק עמוד',
+        message: 'האם אתה בטוח שברצונך למחוק עמוד זה מהמחשב שלך?',
         detail: 'תוכל תמיד להוריד את העמוד שוב.',
       })
       .then(({ response }) => {
-        if (response === 1) commit('DELETE_ARTICLE', id);
+        if (response === 1) {
+          commit('DELETE_ARTICLE', id);
+        }
       })
       .catch(e => console.log({ e }));
   },
 
   // CHANGES
+
   getChange: ({ state }, id) => {
-    return state.changes.find(a => a.id == id);
+    return state.changes.find(
+      a => String(a.id) === String(id)
+    );
   },
+
   deleteChange: ({ commit }, { id, force }) => {
-    if (force || window.confirm('האם אתה רוצה למחוק את השינויים לעמוד זה?')) {
+    if (
+      force ||
+      window.confirm('האם אתה רוצה למחוק את השינויים לעמוד זה?')
+    ) {
       commit('DELETE_CHANGE', id);
     }
   },
