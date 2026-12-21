@@ -222,34 +222,34 @@ export default {
     async updateChangedPages() {
       if (this.progress.active || !this.online) return;
 
-      if (!this.$wiki || typeof this.$wiki.getRecentChanges !== 'function') {
-        this.message = 'מנגנון קבלת השינויים מהאתר אינו זמין.';
+      if (!this.$wiki || typeof this.$wiki.getArticle !== 'function') {
+        this.message = 'מנגנון קבלת הדפים מהאתר אינו זמין.';
         return;
       }
 
-      const endTimestamp = new Date().toISOString();
+      const isFirstSync = !this.lastSuccessfulSyncAt;
 
-      let startTimestamp = this.lastSuccessfulSyncAt;
+      // MediaWiki מקבל חותמת זמן ללא אלפיות השנייה.
+      const endTimestamp = new Date()
+        .toISOString()
+        .replace(/\.\d{3}Z$/, 'Z');
 
-      if (!startTimestamp) {
-        const downloadDates = this.articles
-          .map(article => article.downloadedAt)
-          .filter(date => date && !isNaN(new Date(date).getTime()));
+      let startTimestamp = null;
 
-        if (downloadDates.length) {
-          startTimestamp = downloadDates
-            .sort((a, b) => new Date(a) - new Date(b))[0];
-        } else {
-          startTimestamp = endTimestamp;
-        }
+      if (!isFirstSync) {
+        startTimestamp = new Date(this.lastSuccessfulSyncAt)
+          .toISOString()
+          .replace(/\.\d{3}Z$/, 'Z');
       }
 
       this.message = '';
 
       this.progress = {
         active: true,
-        label: 'בודק שינויים באתר',
-        currentTitle: 'מקבל רשימת שינויים...',
+        label: isFirstSync
+          ? 'בודק את כל הדפים השמורים מול האתר'
+          : 'בודק שינויים באתר',
+        currentTitle: 'מתחיל...',
         total: 0,
         done: 0,
       };
@@ -259,40 +259,67 @@ export default {
       let failed = 0;
 
       try {
-        const recentChanges = await this.$wiki.getRecentChanges(
-          startTimestamp,
-          endTimestamp
-        );
+        let pagesToUpdate = [];
 
-        const changedPageIds = [
-          ...new Set(
-            recentChanges
-              .map(change => change.pageid)
-              .filter(id => id !== undefined && id !== null)
-              .map(String)
-          ),
-        ];
+        if (isFirstSync) {
+          // בסנכרון הראשון אין תאריך אמין לדפים הישנים.
+          // לכן בודקים את כל הדפים המקומיים מול האתר.
+          pagesToUpdate = [
+            ...new Set(
+              this.articles
+                .map(article => String(article.id))
+            ),
+          ];
+        } else {
+          if (typeof this.$wiki.getRecentChanges !== 'function') {
+            throw new Error('מנגנון קבלת רשימת השינויים אינו זמין.');
+          }
+
+          const recentChanges = await this.$wiki.getRecentChanges(
+            startTimestamp,
+            endTimestamp
+          );
+
+          const changedPageIds = [
+            ...new Set(
+              recentChanges
+                .map(change => change.pageid)
+                .filter(id => id !== undefined && id !== null)
+                .map(String)
+            ),
+          ];
+
+          const localIds = new Set(
+            this.articles.map(article => String(article.id))
+          );
+
+          pagesToUpdate = changedPageIds.filter(
+            id => localIds.has(id)
+          );
+        }
 
         const localArticles = new Map(
           this.articles.map(article => [String(article.id), article])
         );
 
-        const pagesToUpdate = changedPageIds.filter(
-          id => localArticles.has(id)
-        );
-
         this.progress.total = pagesToUpdate.length;
 
         if (!pagesToUpdate.length) {
-          this.progress.currentTitle = 'לא נמצאו דפים מקומיים לעדכון.';
+          this.progress.currentTitle = 'לא נמצאו דפים לעדכון.';
         }
 
         for (const pageId of pagesToUpdate) {
           const article = localArticles.get(pageId);
 
+          if (!article) {
+            this.progress.done++;
+            continue;
+          }
+
           this.progress.currentTitle =
             article.title || `דף מספר ${pageId}`;
 
+          // אין לדרוס עריכות מקומיות שעדיין לא הועלו.
           const hasLocalChanges = this.changes.some(
             change => String(change.id) === pageId
           );
@@ -310,13 +337,16 @@ export default {
               throw new Error('לא התקבל תוכן עדכני מהאתר');
             }
 
-            this.$store.commit('Articles/UPDATE_ARTICLE', {
-              ...article,
-              content: result,
-              updatedAt: endTimestamp,
-            });
+            // מעדכנים רק אם התוכן באמת השתנה.
+            if (result !== article.content) {
+              this.$store.commit('Articles/UPDATE_ARTICLE', {
+                ...article,
+                content: result,
+                updatedAt: endTimestamp,
+              });
 
-            updated++;
+              updated++;
+            }
           } catch (error) {
             failed++;
             console.error(`Failed updating page ${pageId}:`, error);
@@ -325,8 +355,9 @@ export default {
           this.progress.done++;
         }
 
-        // מקדמים את נקודת הסנכרון רק אם כל הדפים טופלו.
-        // דפים עם שינויים מקומיים ייבדקו שוב בסנכרון הבא.
+        // נקודת הסנכרון נשמרת רק לאחר שכל הדפים נבדקו.
+        // אם דילגנו על עריכות מקומיות או שהייתה תקלה,
+        // הסנכרון ינסה שוב בפעם הבאה.
         if (failed === 0 && protectedPages === 0) {
           await this.setLastSuccessfulSync(endTimestamp);
         }
@@ -340,10 +371,13 @@ export default {
       if (failed) {
         this.message =
           `העדכון לא הושלם במלואו. עודכנו ${updated} דפים, ` +
-          `ויש ${failed} פעולות שנכשלו. הסנכרון ינסה לבדוק שוב בהפעלה הבאה.`;
+          `ויש ${failed} פעולות שנכשלו. הסנכרון ינסה לבדוק שוב.`;
       } else {
         this.message =
           `העדכון הסתיים. עודכנו ${updated} דפים.` +
+          (isFirstSync
+            ? ' בוצעה בדיקה ראשונית של הדפים השמורים.'
+            : '') +
           (protectedPages
             ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים. נקודת הסנכרון לא קודמה, והם ייבדקו שוב.`
             : '');
