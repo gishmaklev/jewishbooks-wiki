@@ -75,6 +75,8 @@ import { mapState, mapActions } from 'vuex';
 import TaskProgress from '../components/ui/TaskProgress';
 import TreeView from '../components/TreeView';
 
+const DOWNLOAD_BATCH_SIZE = 50;
+
 export default {
   name: 'Home',
 
@@ -130,6 +132,15 @@ export default {
     async downloadCategoryPages(categories) {
       if (this.progress.active || !this.online) return;
 
+      if (
+        !this.$wiki ||
+        typeof this.$wiki.getArticles !== 'function'
+      ) {
+        this.message =
+          'מנגנון ההורדה הקבוצתית אינו זמין. בדוק שקובץ wiki.js עודכן.';
+        return;
+      }
+
       const pageIds = [
         ...new Set(
           categories
@@ -137,6 +148,7 @@ export default {
             .filter(item => item.type === 'page')
             .map(item => item.pageid)
             .filter(id => id !== undefined && id !== null)
+            .map(String)
         ),
       ];
 
@@ -145,7 +157,7 @@ export default {
       );
 
       const pagesToDownload = pageIds.filter(
-        pageId => !savedIds.has(String(pageId))
+        pageId => !savedIds.has(pageId)
       );
 
       const skipped = pageIds.length - pagesToDownload.length;
@@ -161,7 +173,7 @@ export default {
 
       this.progress = {
         active: true,
-        label: 'מוריד',
+        label: 'מוריד דפים בקבוצות',
         currentTitle: 'מתחיל...',
         total: pagesToDownload.length,
         done: 0,
@@ -169,45 +181,76 @@ export default {
 
       let downloaded = 0;
       let failed = 0;
+      let failedBatches = 0;
 
       try {
-        for (const pageId of pagesToDownload) {
-          const page = this.$jewishBooks.pages.find(
-            item => String(item.pageid) === String(pageId)
+        for (
+          let index = 0;
+          index < pagesToDownload.length;
+          index += DOWNLOAD_BATCH_SIZE
+        ) {
+          const batch = pagesToDownload.slice(
+            index,
+            index + DOWNLOAD_BATCH_SIZE
           );
 
-          this.progress.currentTitle = page
-            ? page.title
-            : `דף מספר ${pageId}`;
+          this.progress.currentTitle =
+            `מוריד קבוצה ${Math.floor(index / DOWNLOAD_BATCH_SIZE) + 1}`;
 
           try {
-            if (
-              this.articles.some(
-                article => String(article.id) === String(pageId)
-              )
-            ) {
+            const pages = await this.$wiki.getArticles(batch);
+
+            const receivedPages = new Map(
+              pages.map(page => [String(page.id), page])
+            );
+
+            for (const pageId of batch) {
+              const page = receivedPages.get(String(pageId));
+
+              if (!page || page.content === undefined || page.content === null) {
+                failed++;
+                this.progress.done++;
+                continue;
+              }
+
+              try {
+                // בדיקה חוזרת כדי למנוע שמירה כפולה.
+                if (
+                  this.articles.some(
+                    article => String(article.id) === String(pageId)
+                  )
+                ) {
+                  this.progress.done++;
+                  continue;
+                }
+
+                await this.store({
+                  id: page.id,
+                  title: page.title,
+                  content: page.content,
+                });
+
+                downloaded++;
+              } catch (error) {
+                failed++;
+                console.error(
+                  `Failed saving page ${pageId}:`,
+                  error
+                );
+              }
+
               this.progress.done++;
-              continue;
             }
-
-            const pageContent = await this.$wiki.getArticle(pageId);
-
-            if (pageContent === undefined || pageContent === null) {
-              throw new Error('לא התקבל תוכן מהאתר');
-            }
-
-            await this.store({
-              id: pageId,
-              content: pageContent,
-            });
-
-            downloaded++;
           } catch (error) {
-            failed++;
-            console.error(`Failed downloading page ${pageId}:`, error);
-          }
+            failed += batch.length;
+            failedBatches++;
+            this.progress.done += batch.length;
 
-          this.progress.done++;
+            console.error(
+              `Failed downloading batch starting at ${index}:`,
+              error
+            );
+          }
         }
       } finally {
         this.progress.active = false;
@@ -216,7 +259,10 @@ export default {
       this.message =
         `ההורדה הסתיימה. הורדו ${downloaded} דפים.` +
         (skipped ? ` דולגו ${skipped} דפים שכבר שמורים.` : '') +
-        (failed ? ` ההורדה נכשלה עבור ${failed} דפים.` : '');
+        (failed ? ` לא הצלחנו להוריד או לשמור ${failed} דפים.` : '') +
+        (failedBatches
+          ? ` מספר קבוצות נכשלו: ${failedBatches}.`
+          : '');
     },
 
     async updateChangedPages() {
@@ -229,7 +275,6 @@ export default {
 
       const isFirstSync = !this.lastSuccessfulSyncAt;
 
-      // MediaWiki מקבל חותמת זמן ללא אלפיות השנייה.
       const endTimestamp = new Date()
         .toISOString()
         .replace(/\.\d{3}Z$/, 'Z');
@@ -262,12 +307,9 @@ export default {
         let pagesToUpdate = [];
 
         if (isFirstSync) {
-          // בסנכרון הראשון אין תאריך אמין לדפים הישנים.
-          // לכן בודקים את כל הדפים המקומיים מול האתר.
           pagesToUpdate = [
             ...new Set(
-              this.articles
-                .map(article => String(article.id))
+              this.articles.map(article => String(article.id))
             ),
           ];
         } else {
@@ -319,7 +361,6 @@ export default {
           this.progress.currentTitle =
             article.title || `דף מספר ${pageId}`;
 
-          // אין לדרוס עריכות מקומיות שעדיין לא הועלו.
           const hasLocalChanges = this.changes.some(
             change => String(change.id) === pageId
           );
@@ -337,7 +378,6 @@ export default {
               throw new Error('לא התקבל תוכן עדכני מהאתר');
             }
 
-            // מעדכנים רק אם התוכן באמת השתנה.
             if (result !== article.content) {
               this.$store.commit('Articles/UPDATE_ARTICLE', {
                 ...article,
@@ -349,15 +389,15 @@ export default {
             }
           } catch (error) {
             failed++;
-            console.error(`Failed updating page ${pageId}:`, error);
+            console.error(
+              `Failed updating page ${pageId}:`,
+              error
+            );
           }
 
           this.progress.done++;
         }
 
-        // נקודת הסנכרון נשמרת רק לאחר שכל הדפים נבדקו.
-        // אם דילגנו על עריכות מקומיות או שהייתה תקלה,
-        // הסנכרון ינסה שוב בפעם הבאה.
         if (failed === 0 && protectedPages === 0) {
           await this.setLastSuccessfulSync(endTimestamp);
         }
