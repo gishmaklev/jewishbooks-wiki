@@ -7,22 +7,41 @@
           <icon name="home" class="inline-block w-6" />
           עץ קטגוריות ראשי
         </h2>
-        <p class="text-gray-600">{{ online ? 'סמן קטגוריות שברצונך להוריד למחשב שלך' : 'תפריט של כל הקטגוריות' }}</p>
+        <p class="text-gray-600">
+          {{ online ? 'סמן קטגוריות שברצונך להוריד למחשב שלך' : 'תפריט של כל הקטגוריות' }}
+        </p>
       </div>
-      <div class="flex mt-4 mr-4">
-        <span class="mr-3 rounded-md shadow-sm">
+
+      <div class="flex flex-wrap mt-4 mr-4">
+        <span class="mr-3 mb-2 rounded-md shadow-sm">
           <button
             @click="downloadSelectedCategoryPages"
             :disabled="!online || !hasSelectedCategories || progress.active"
             :class="[
               online && hasSelectedCategories && !progress.active
-                ? 'bg-indigo-600 hover:bg-indigo-500 focus:outline-none focus:shadow-outline-indigo focus:border-indigo-700 active:bg-indigo-700'
+                ? 'bg-indigo-600 hover:bg-indigo-500'
                 : 'bg-indigo-100',
             ]"
-            class="inline-flex items-center px-4 py-2 text-sm font-medium leading-5 text-white transition duration-150 ease-in-out border border-transparent rounded-md"
+            class="inline-flex items-center px-4 py-2 text-sm font-medium leading-5 text-white border border-transparent rounded-md"
           >
             <icon name="download" class="w-5 ml-2" />
             הורד
+          </button>
+        </span>
+
+        <span class="mb-2 rounded-md shadow-sm">
+          <button
+            @click="updateChangedPages"
+            :disabled="!online || progress.active || !articles.length"
+            :class="[
+              online && !progress.active && articles.length
+                ? 'bg-green-600 hover:bg-green-500'
+                : 'bg-green-100',
+            ]"
+            class="inline-flex items-center px-4 py-2 text-sm font-medium leading-5 text-white border border-transparent rounded-md"
+          >
+            <icon name="refresh-cw" class="w-5 ml-2" />
+            עדכן דפים שהשתנו באתר
           </button>
         </span>
       </div>
@@ -30,7 +49,7 @@
 
     <task-progress
       v-if="progress.active"
-      label="מוריד"
+      :label="progress.label"
       :currentTitle="progress.currentTitle"
       :total="progress.total"
       :done="progress.done"
@@ -70,6 +89,7 @@ export default {
 
       progress: {
         active: false,
+        label: 'מוריד',
         currentTitle: '',
         total: 0,
         done: 0,
@@ -80,7 +100,11 @@ export default {
   },
 
   computed: {
-    ...mapState('Articles', ['articles']),
+    ...mapState('Articles', [
+      'articles',
+      'changes',
+      'lastSuccessfulSyncAt',
+    ]),
     ...mapState('App', ['online']),
 
     hasSelectedCategories() {
@@ -89,7 +113,10 @@ export default {
   },
 
   methods: {
-    ...mapActions('Articles', ['store']),
+    ...mapActions('Articles', [
+      'store',
+      'setLastSuccessfulSync',
+    ]),
 
     downloadCategory(category) {
       this.downloadCategoryPages([category]);
@@ -103,7 +130,6 @@ export default {
     async downloadCategoryPages(categories) {
       if (this.progress.active || !this.online) return;
 
-      // איסוף כל הדפים מהקטגוריות שנבחרו
       const pageIds = [
         ...new Set(
           categories
@@ -114,21 +140,19 @@ export default {
         ),
       ];
 
-      // בדיקה אילו דפים כבר שמורים במחשב
       const savedIds = new Set(
         this.articles.map(article => String(article.id))
       );
 
-      // הורדת דפים חדשים בלבד
       const pagesToDownload = pageIds.filter(
         pageId => !savedIds.has(String(pageId))
       );
 
       const skipped = pageIds.length - pagesToDownload.length;
 
-      if (pagesToDownload.length === 0) {
+      if (!pagesToDownload.length) {
         this.message = skipped
-          ? `כל ${skipped} הדפים כבר שמורים במחשב. לא נדרשה הורדה.`
+          ? `כל ${skipped} הדפים כבר שמורים במחשב.`
           : 'לא נמצאו דפים להורדה.';
         return;
       }
@@ -137,6 +161,7 @@ export default {
 
       this.progress = {
         active: true,
+        label: 'מוריד',
         currentTitle: 'מתחיל...',
         total: pagesToDownload.length,
         done: 0,
@@ -156,12 +181,11 @@ export default {
             : `דף מספר ${pageId}`;
 
           try {
-            // בדיקה נוספת לפני הפנייה לאתר
-            const alreadySaved = this.articles.some(
-              article => String(article.id) === String(pageId)
-            );
-
-            if (alreadySaved) {
+            if (
+              this.articles.some(
+                article => String(article.id) === String(pageId)
+              )
+            ) {
               this.progress.done++;
               continue;
             }
@@ -193,6 +217,141 @@ export default {
         `ההורדה הסתיימה. הורדו ${downloaded} דפים.` +
         (skipped ? ` דולגו ${skipped} דפים שכבר שמורים.` : '') +
         (failed ? ` ההורדה נכשלה עבור ${failed} דפים.` : '');
+    },
+
+    async updateChangedPages() {
+      if (this.progress.active || !this.online) return;
+
+      if (!this.$wiki || typeof this.$wiki.getRecentChanges !== 'function') {
+        this.message = 'מנגנון קבלת השינויים מהאתר אינו זמין.';
+        return;
+      }
+
+      const endTimestamp = new Date().toISOString();
+
+      // בסנכרון הראשון ננסה להתחיל מתאריך ההורדה הוותיק ביותר.
+      let startTimestamp = this.lastSuccessfulSyncAt;
+
+      if (!startTimestamp) {
+        const downloadDates = this.articles
+          .map(article => article.downloadedAt)
+          .filter(date => date && !isNaN(new Date(date).getTime()));
+
+        if (downloadDates.length) {
+          startTimestamp = downloadDates
+            .sort((a, b) => new Date(a) - new Date(b))[0];
+        } else {
+          startTimestamp = endTimestamp;
+        }
+      }
+
+      this.message = '';
+
+      this.progress = {
+        active: true,
+        label: 'בודק שינויים באתר',
+        currentTitle: 'מקבל רשימת שינויים...',
+        total: 0,
+        done: 0,
+      };
+
+      let updated = 0;
+      let protectedPages = 0;
+      let failed = 0;
+
+      try {
+        const recentChanges = await this.$wiki.getRecentChanges(
+          startTimestamp,
+          endTimestamp
+        );
+
+        // כל דף יופיע פעם אחת בלבד, גם אם נערכו בו כמה שינויים.
+        const changedPageIds = [
+          ...new Set(
+            recentChanges
+              .map(change => change.pageid)
+              .filter(id => id !== undefined && id !== null)
+              .map(String)
+          ),
+        ];
+
+        // מעדכנים רק דפים שכבר קיימים במחשב.
+        const localArticles = new Map(
+          this.articles.map(article => [String(article.id), article])
+        );
+
+        const pagesToUpdate = changedPageIds.filter(
+          id => localArticles.has(id)
+        );
+
+        this.progress.total = pagesToUpdate.length;
+
+        if (!pagesToUpdate.length) {
+          this.progress.currentTitle = 'לא נמצאו דפים מקומיים לעדכון.';
+        }
+
+        for (const pageId of pagesToUpdate) {
+          const article = localArticles.get(pageId);
+
+          this.progress.currentTitle =
+            article.title || `דף מספר ${pageId}`;
+
+          // אין לדרוס עריכה מקומית שעדיין לא הועלתה לאתר.
+          const hasLocalChanges = this.changes.some(
+            change => String(change.id) === pageId
+          );
+
+          if (hasLocalChanges) {
+            protectedPages++;
+            this.progress.done++;
+            continue;
+          }
+
+          try {
+            const result = await this.$wiki.getArticle(Number(pageId));
+
+            if (result === undefined || result === null) {
+              throw new Error('לא התקבל תוכן עדכני מהאתר');
+            }
+
+            // מעדכנים את התוכן תוך שמירה על שאר פרטי הדף.
+            this.$store.commit('Articles/UPDATE_ARTICLE', {
+              ...article,
+              content: result,
+              updatedAt: endTimestamp,
+            });
+
+            updated++;
+          } catch (error) {
+            failed++;
+            console.error(`Failed updating page ${pageId}:`, error);
+          }
+
+          this.progress.done++;
+        }
+
+        // לא מקדמים את נקודת הסנכרון אם אחת ההורדות נכשלה.
+        if (failed === 0) {
+          await this.setLastSuccessfulSync(endTimestamp);
+        }
+      } catch (error) {
+        failed++;
+        console.error('Failed checking wiki changes:', error);
+      } finally {
+        this.progress.active = false;
+      }
+
+      if (failed) {
+        this.message =
+          `העדכון לא הושלם במלואו. עודכנו ${updated} דפים, ` +
+          `ויש ${failed} פעולות שנכשלו. הסנכרון ינסה לבדוק שוב בהפעלה הבאה.`;
+      } else {
+        this.message =
+          `העדכון הסתיים. עודכנו ${updated} דפים.` +
+          (protectedPages
+            ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים כדי לשמור עליהם.`
+            : '');
+      }
     },
 
     checkCategory(e) {
