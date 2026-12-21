@@ -2,6 +2,47 @@
 import util from 'util';
 import Bot from 'nodemw';
 
+const EDIT_SUMMARY_SUFFIX = "הועלה על ידי משתמשי 'סטנדר'";
+const MAX_EDIT_SUMMARY_LENGTH = 255;
+
+/**
+ * מוסיף תקציר קבוע לכל עריכה שמבוצעת דרך סטנדר.
+ * שומר על התקציר המקורי ומונע הוספה כפולה.
+ */
+function createEditMethod(bot) {
+  const originalEdit = util.promisify(bot.edit).bind(bot);
+
+  return (title, content, summary, minor) => {
+    const originalSummary =
+      summary === undefined || summary === null
+        ? ''
+        : String(summary).trim();
+
+    let finalSummary;
+
+    if (originalSummary.includes(EDIT_SUMMARY_SUFFIX)) {
+      finalSummary = originalSummary;
+    } else if (originalSummary) {
+      const separator = ' - ';
+      const availableLength =
+        MAX_EDIT_SUMMARY_LENGTH -
+        separator.length -
+        EDIT_SUMMARY_SUFFIX.length;
+
+      const shortenedSummary = originalSummary
+        .slice(0, availableLength)
+        .trim();
+
+      finalSummary =
+        shortenedSummary + separator + EDIT_SUMMARY_SUFFIX;
+    } else {
+      finalSummary = EDIT_SUMMARY_SUFFIX;
+    }
+
+    return originalEdit(title, content, finalSummary, minor);
+  };
+}
+
 /**
  * WikiAPI Class
  */
@@ -18,7 +59,8 @@ export default class wikiAPI {
 
   logIn = util.promisify(this.Bot.logIn).bind(this.Bot);
 
-  edit = util.promisify(this.Bot.edit).bind(this.Bot);
+  // כל עריכה דרך המופע הזה מקבלת תקציר קבוע.
+  edit = createEditMethod(this.Bot);
 
   createSession = async (username, password) => {
     const bot = new Bot({
@@ -32,7 +74,8 @@ export default class wikiAPI {
     await util.promisify(bot.logIn).bind(bot)(username, password);
 
     return {
-      edit: util.promisify(bot.edit).bind(bot),
+      // גם עריכות באמצעות חיבור זמני מקבלות את התקציר הקבוע.
+      edit: createEditMethod(bot),
     };
   };
 
@@ -81,8 +124,9 @@ export default class wikiAPI {
   });
 
   /**
-   * Get changes made on the wiki since a given timestamp.
-   * Follows the API continuation token until all changes are received.
+   * קבלת כל השינויים באתר מאז תאריך מסוים.
+   * מטפל נכון בתשובת nodemw 0.13.0
+   * ועובר על כל דפי ההמשך באמצעות continuation.
    */
   getRecentChanges = async (startTimestamp, endTimestamp) => {
     const allChanges = [];
@@ -96,6 +140,7 @@ export default class wikiAPI {
         rcstart: startTimestamp,
         rcend: endTimestamp,
         rcdir: 'newer',
+        rcshow: '!bot',
         rclimit: 'max',
       };
 
@@ -103,28 +148,37 @@ export default class wikiAPI {
         Object.assign(params, continuation);
       }
 
-      const data = await new Promise((resolve, reject) => {
-        this.Bot.api.call(params, (err, result) => {
-          if (err) return reject(err);
-          resolve(result);
+      const response = await new Promise((resolve, reject) => {
+        this.Bot.api.call(params, (err, info, next) => {
+          if (err) {
+            reject(err);
+            return;
+          }
+
+          resolve({ info, next });
         });
       });
 
+      // ב-nodemw 0.13.0 הארגומנט השני הוא data.query,
+      // ולא התשובה הגולמית שמכילה data.query.
       const changes =
-        data && data.query && Array.isArray(data.query.recentchanges)
-          ? data.query.recentchanges
+        response.info &&
+        Array.isArray(response.info.recentchanges)
+          ? response.info.recentchanges
           : [];
 
       allChanges.push(...changes);
-      continuation = data && data.continue ? data.continue : null;
+
+      // הארגומנט השלישי מכיל את אסימון ההמשך.
+      continuation = response.next || null;
     } while (continuation);
 
     return allChanges;
   };
 
   /**
-   * Get content of a page.
-   * @param {string|number} title Page title or page ID.
+   * קבלת תוכן של דף.
+   * @param {string|number} title כותרת הדף או מזהה הדף.
    */
   getArticle = util.promisify((title, callback) => {
     const params = {
