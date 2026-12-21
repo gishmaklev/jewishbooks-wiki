@@ -229,7 +229,6 @@ export default {
 
       const endTimestamp = new Date().toISOString();
 
-      // בסנכרון הראשון ננסה להתחיל מתאריך ההורדה הוותיק ביותר.
       let startTimestamp = this.lastSuccessfulSyncAt;
 
       if (!startTimestamp) {
@@ -265,7 +264,6 @@ export default {
           endTimestamp
         );
 
-        // כל דף יופיע פעם אחת בלבד, גם אם נערכו בו כמה שינויים.
         const changedPageIds = [
           ...new Set(
             recentChanges
@@ -275,7 +273,6 @@ export default {
           ),
         ];
 
-        // מעדכנים רק דפים שכבר קיימים במחשב.
         const localArticles = new Map(
           this.articles.map(article => [String(article.id), article])
         );
@@ -296,7 +293,6 @@ export default {
           this.progress.currentTitle =
             article.title || `דף מספר ${pageId}`;
 
-          // אין לדרוס עריכה מקומית שעדיין לא הועלתה לאתר.
           const hasLocalChanges = this.changes.some(
             change => String(change.id) === pageId
           );
@@ -314,7 +310,6 @@ export default {
               throw new Error('לא התקבל תוכן עדכני מהאתר');
             }
 
-            // מעדכנים את התוכן תוך שמירה על שאר פרטי הדף.
             this.$store.commit('Articles/UPDATE_ARTICLE', {
               ...article,
               content: result,
@@ -330,8 +325,9 @@ export default {
           this.progress.done++;
         }
 
-        // לא מקדמים את נקודת הסנכרון אם אחת ההורדות נכשלה.
-        if (failed === 0) {
+        // מקדמים את נקודת הסנכרון רק אם כל הדפים טופלו.
+        // דפים עם שינויים מקומיים ייבדקו שוב בסנכרון הבא.
+        if (failed === 0 && protectedPages === 0) {
           await this.setLastSuccessfulSync(endTimestamp);
         }
       } catch (error) {
@@ -349,7 +345,7 @@ export default {
         this.message =
           `העדכון הסתיים. עודכנו ${updated} דפים.` +
           (protectedPages
-            ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים כדי לשמור עליהם.`
+            ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים. נקודת הסנכרון לא קודמה, והם ייבדקו שוב.`
             : '');
       }
     },
