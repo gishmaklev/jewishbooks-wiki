@@ -6,6 +6,7 @@
         <router-link
           v-for="link in links"
           :key="link.to.name"
+          :title="link.label"
           :to="link.to"
           exact-active-class="text-teal-400 bg-teal-900 no-drag shadow-outline-teal hover:bg-teal-800"
           class="block relative p-1.5 bg-gray-800 text-gray-200 shadow-outline-gray rounded-full hover:bg-gray-700 transition"
@@ -21,23 +22,6 @@
         </router-link>
       </nav>
     </div>
-    <section class="h-full p-1 overflow-y-auto bg-gray-400" style="width: 220px">
-      <h1 class="mt-4 text-xl font-semibold">קטגוריות</h1>
-      <ul v-if="categories.length" class="mt-3 space-y-1">
-        <li v-for="(cat, i) in categories" :key="cat">
-          <router-link
-            exact-active-class="text-teal-800 bg-teal-100 hover:bg-teal-200"
-            :to="{ name: 'home', query: { cat: i } }"
-            class="block p-2 transition bg-gray-100 rounded hover:bg-teal-50"
-          >
-            {{ cat.replace('קטגוריה:', '') }}
-          </router-link>
-        </li>
-      </ul>
-      <div v-else class="py-10 mt-4 text-center">
-        <p class="text-sm text-gray-600">אין לך עמודים שמורים</p>
-      </div>
-    </section>
     <div class="flex flex-col flex-1 overflow-hidden bg-white">
       <!-- TOP BAR -->
       <nav class="bg-gray-800 border-b border-gray-700 draggable">
@@ -86,7 +70,6 @@ export default {
   components: { Logo, Search, UserAvatar },
   data() {
     return {
-      categories: this.$jewishBooks.categoryTree.map(cat => cat.title),
       searchIsOpen: false,
     };
   },
@@ -105,6 +88,16 @@ export default {
           label: 'העריכות שלי',
           icon: 'collection',
           count: this.changes.length,
+        },
+        {
+          to: { name: 'recent' },
+          label: 'שינויים אחרונים',
+          icon: 'bell',
+        },
+        {
+          to: { name: 'beit-midrash' },
+          label: 'בית מדרש',
+          icon: 'users',
         },
         {
           to: { name: 'settings' },

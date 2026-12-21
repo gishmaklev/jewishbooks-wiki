@@ -1,7 +1,6 @@
 import Vue from 'vue';
 import Router from 'vue-router';
 import store from '../store';
-import openLoginWindow from '../helpers/login';
 
 Vue.use(Router);
 
@@ -36,6 +35,16 @@ const router = new Router({
       component: require('@/pages/Changes').default,
     },
     {
+      path: '/recent',
+      name: 'recent',
+      component: require('@/pages/RecentChanges').default,
+    },
+    {
+      path: '/beit-midrash',
+      name: 'beit-midrash',
+      component: require('@/pages/BeitMidrash').default,
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: require('@/pages/Settings').default,
@@ -51,7 +60,7 @@ const router = new Router({
 router.beforeEach((to, from, next) => {
   // if not logged in
   if (to.name !== 'login' && !store.state.App.auth.user) {
-    openLoginWindow();
+    next({ name: 'login' });
   } else {
     next();
   }

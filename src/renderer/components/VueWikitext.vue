@@ -16,7 +16,21 @@ export default {
   },
   computed: {
     html() {
-      return wiky.toHtml(this.source);
+      // התוכן נכתב על ידי משתמשים, והתוכנה רצה עם גישה למחשב - מנקים קוד להרצה
+      const doc = new DOMParser().parseFromString(wiky.toHtml(this.source) || '', 'text/html');
+      doc
+        .querySelectorAll('script,iframe,object,embed,link,meta,base,form,svg,math')
+        .forEach(el => el.remove());
+      doc.body.querySelectorAll('*').forEach(el => {
+        Array.from(el.attributes).forEach(attr => {
+          const name = attr.name.toLowerCase();
+          const value = attr.value.replace(/[\u0000-\u0020]/g, '').toLowerCase();
+          if (name.startsWith('on') || name === 'srcdoc' || value.startsWith('javascript:')) {
+            el.removeAttribute(attr.name);
+          }
+        });
+      });
+      return doc.body.innerHTML;
     },
   },
   methods: {

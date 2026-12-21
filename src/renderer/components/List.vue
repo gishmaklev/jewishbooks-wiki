@@ -67,7 +67,7 @@
             <button
               v-else
               title="הורד עמוד זה"
-              @click="downloadArticle(item.pageid)"
+              @click="downloadArticle(item)"
               :class="[online && !busy ? '' : 'opacity-25']"
               class="relative inline-flex items-center px-2 py-2 text-sm font-medium leading-5 text-gray-500 transition duration-150 ease-in-out bg-white border border-gray-300 rounded-md hover:text-gray-400 focus:z-10 focus:outline-none focus:border-blue-300 focus:shadow-outline-blue active:bg-gray-100 active:text-gray-500"
             >
@@ -100,14 +100,16 @@ export default {
     isSaved(id) {
       return !!this.articles.find(a => a.id == id);
     },
-    async downloadArticle(id) {
+    async downloadArticle({ pageid: id, title }) {
       if (this.busy || !this.online) return;
       const pageContent = await this.$wiki.getArticle(id);
       console.log(`Downloaded page ${id}...`, { pageContent });
       await this.store({
         id,
+        title,
         content: pageContent,
       });
+      await this.$store.dispatch('Articles/downloadTalkPages', { wiki: this.$wiki, titles: [title] });
     },
     select(item, i) {
       this.selected = i;

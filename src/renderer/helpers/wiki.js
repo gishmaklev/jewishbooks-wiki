@@ -129,11 +129,10 @@ export default class wikiAPI {
       const params = {
         action: 'query',
         list: 'recentchanges',
-        rcprop: 'title|timestamp|ids|sizes|flags',
+        rcprop: 'title|timestamp|ids|sizes|flags|user|comment',
         rcstart: startTimestamp,
         rcend: endTimestamp,
         rcdir: 'newer',
-        rcshow: '!bot',
         rclimit: 'max',
       };
 
@@ -190,67 +189,82 @@ export default class wikiAPI {
 
     const results = [];
 
-    for (
-      let index = 0;
-      index < uniqueIds.length;
-      index += ARTICLES_BATCH_SIZE
-    ) {
-      const batch = uniqueIds.slice(
-        index,
-        index + ARTICLES_BATCH_SIZE
-      );
+    for (let index = 0; index < uniqueIds.length; index += ARTICLES_BATCH_SIZE) {
+      const pages = await this.queryRevisions({
+        pageids: uniqueIds.slice(index, index + ARTICLES_BATCH_SIZE).join('|'),
+      });
+      results.push(...pages);
+    }
 
+    return results;
+  };
+
+  /**
+   * קבלת תוכן של דפים לפי שמות. דפים שאינם קיימים פשוט לא יוחזרו.
+   */
+  getArticlesByTitles = async titles => {
+    const unique = [...new Set(titles.filter(Boolean))];
+    const results = [];
+
+    for (let index = 0; index < unique.length; index += ARTICLES_BATCH_SIZE) {
+      const pages = await this.queryRevisions({
+        titles: unique.slice(index, index + ARTICLES_BATCH_SIZE).join('|'),
+      });
+      results.push(...pages);
+    }
+
+    return results;
+  };
+
+  /**
+   * שאילתת תוכן, כולל המשך כשהתשובה גדולה מדי לפנייה אחת.
+   */
+  queryRevisions = async query => {
+    const results = [];
+    let continuation = null;
+    let previous = '';
+
+    do {
       const params = {
         action: 'query',
         prop: 'revisions',
-        pageids: batch.join('|'),
         rvprop: 'ids|content',
         rvslots: 'main',
+        ...query,
+        ...(continuation || {}),
       };
 
       const response = await new Promise((resolve, reject) => {
-        this.Bot.api.call(params, (err, info) => {
+        this.Bot.api.call(params, (err, info, next) => {
           if (err) {
             reject(err);
             return;
           }
-
-          resolve(info);
+          resolve({ info, next });
         });
       });
 
-      const pages = response && response.pages
-        ? response.pages
-        : {};
+      const pages = (response.info && response.info.pages) || {};
 
       Object.keys(pages).forEach(key => {
         const page = pages[key];
-
-        if (!page || !page.revisions || !page.revisions.length) {
-          return;
-        }
+        if (!page || !page.revisions || !page.revisions.length) return;
 
         const revision = page.revisions[0];
+        const content =
+          revision.slots && revision.slots.main
+            ? revision.slots.main['*']
+            : revision['*'];
 
-        let content;
-
-        if (revision.slots && revision.slots.main) {
-          content = revision.slots.main['*'];
-        } else {
-          content = revision['*'];
-        }
-
-        if (content === undefined || content === null) {
-          return;
-        }
-
-        results.push({
-          id: page.pageid,
-          title: page.title,
-          content,
-        });
+        if (content === undefined || content === null) return;
+        results.push({ id: page.pageid, title: page.title, content });
       });
-    }
+
+      continuation = response.next || null;
+      const current = JSON.stringify(continuation);
+      if (current === previous) break;
+      previous = current;
+    } while (continuation);
 
     return results;
   };
@@ -288,6 +302,13 @@ export default class wikiAPI {
       callback(null, content, redirectInfo);
     });
   });
+
+  // האם התוכן באתר שונה מהתוכן שממנו התחילה העריכה
+  hasConflict = async (title, baseContent) => {
+    const pages = await this.getArticlesByTitles([title]);
+    const current = pages.length ? pages[0].content : '';
+    return typeof baseContent === 'string' && current.trim() !== baseContent.trim();
+  };
 
   getFirstItem(obj) {
     const key = Object.keys(obj).shift();

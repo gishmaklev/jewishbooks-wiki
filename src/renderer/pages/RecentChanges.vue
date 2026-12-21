@@ -1,0 +1,111 @@
+<template>
+  <div>
+    <h2 class="text-2xl font-bold text-gray-900">
+      <icon name="bell" class="inline-block w-6" /> שינויים אחרונים
+    </h2>
+    <p class="text-gray-600">השינויים שהתקבלו בעדכונים מהאתר</p>
+
+    <div class="flex items-center justify-between mt-3">
+      <label><input type="checkbox" v-model="hideBots" class="ml-2 form-checkbox" />הסתר עריכות בוטים</label>
+      <button v-if="(history || []).length" @click="clear" class="text-sm text-red-600">נקה רשימה</button>
+    </div>
+
+    <div v-if="!days.length" class="py-32 mt-6 text-center text-gray-500 bg-gray-100 rounded-lg">אין שינויים להצגה</div>
+
+    <div v-for="day in days" :key="day.date" class="mt-6">
+      <h3 class="mb-2 font-bold text-gray-800">{{ day.date }}</h3>
+      <div v-for="item in day.items" :key="item.key" class="mb-2 bg-white rounded shadow">
+        <div class="flex items-center justify-between p-3">
+          <div>
+            <router-link :to="route(item)" class="font-bold text-blue-700">{{ item.title }}</router-link>
+            <span class="mr-2 text-sm" :class="size(item) >= 0 ? 'text-green-600' : 'text-red-600'" dir="ltr">
+              ({{ size(item) >= 0 ? '+' : '' }}{{ size(item) }} תווים)
+            </span>
+          </div>
+          <button @click="toggle(item.key)" class="px-3 py-1 text-sm text-indigo-700 bg-indigo-100 rounded">
+            {{ open === item.key ? 'סגור' : 'השוואה' }}
+          </button>
+        </div>
+        <ul class="px-3 pb-2 text-sm text-gray-600">
+          <li v-for="(edit, i) in item.edits" :key="i">
+            {{ time(edit.timestamp) }} · {{ edit.user }}
+            <span v-if="edit.isNew" class="font-bold">· חדש</span>
+            <span v-if="edit.bot">· בוט</span>
+            <span dir="ltr">({{ edit.diff > 0 ? '+' : '' }}{{ edit.diff }})</span>
+            <span v-if="edit.comment">· {{ edit.comment }}</span>
+          </li>
+        </ul>
+        <table v-if="open === item.key" class="w-full text-sm border-t table-fixed">
+          <tr><th class="p-1">לפני העדכון</th><th class="p-1">אחרי העדכון</th></tr>
+          <tr v-for="(row, i) in rows" :key="i">
+            <td v-if="row.gap" colspan="2" class="text-center text-gray-400">⋯</td>
+            <template v-else>
+              <td class="p-1 align-top border" :class="{ 'bg-yellow-100': row.changed && row.left }">
+                <span v-for="(p, j) in row.left || []" :key="j" :class="{ 'bg-yellow-400': p.type === 'del' }">{{ p.value }}</span>
+              </td>
+              <td class="p-1 align-top border" :class="{ 'bg-blue-100': row.changed && row.right }">
+                <span v-for="(p, j) in row.right || []" :key="j" :class="{ 'bg-blue-300': p.type === 'add' }">{{ p.value }}</span>
+              </td>
+            </template>
+          </tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+import { mapState } from 'vuex';
+import diffRows from '../helpers/diff';
+import { articleRoute } from '../helpers/talk';
+
+export default {
+  name: 'RecentChanges',
+  data() {
+    return { open: null, hideBots: true };
+  },
+  computed: {
+    ...mapState('Articles', ['history']),
+    visible() {
+      return (this.history || []).filter(
+        item => !this.hideBots || !item.edits.length || item.edits.some(e => !e.bot)
+      );
+    },
+    days() {
+      const groups = [];
+      this.visible.forEach(item => {
+        const last = item.edits.length ? item.edits[0].timestamp : item.syncedAt;
+        const date = new Date(last).toLocaleDateString('he-IL');
+        let group = groups.find(g => g.date === date);
+        if (!group) {
+          group = { date, time: new Date(last).getTime(), items: [] };
+          groups.push(group);
+        }
+        group.items.push(item);
+      });
+      return groups.sort((a, b) => b.time - a.time);
+    },
+    rows() {
+      const item = (this.history || []).find(h => h.key === this.open);
+      return item ? diffRows(item.oldContent, item.newContent) : [];
+    },
+  },
+  methods: {
+    route(item) {
+      return articleRoute(item.title, item.id);
+    },
+    size(item) {
+      return item.newContent.length - item.oldContent.length;
+    },
+    time(timestamp) {
+      return new Date(timestamp).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+    },
+    toggle(key) {
+      this.open = this.open === key ? null : key;
+    },
+    clear() {
+      if (window.confirm('לנקות את רשימת השינויים?')) this.$store.commit('Articles/CLEAR_HISTORY');
+    },
+  },
+};
+</script>

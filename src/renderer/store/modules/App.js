@@ -1,5 +1,4 @@
-import openLoginWindow from '../../helpers/login';
-import { ipcRenderer, remote } from 'electron';
+import { remote } from 'electron';
 
 const state = {
   auth: {
@@ -26,13 +25,8 @@ const mutations = {
 };
 
 const actions = {
-  showLogin() {
-    openLoginWindow();
-  },
   loginUser: ({ commit }, user) => {
     commit('LOGIN_USER', user);
-    ipcRenderer.send('login', user);
-    remote.getCurrentWindow().close();
   },
   logoutUser({ commit }) {
     remote.dialog

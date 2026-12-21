@@ -12,6 +12,12 @@ import Layout from './layouts/default';
 export default {
   name: 'Stender',
   components: { Layout },
+  watch: {
+    // ביציאה מהחשבון - מעבר למסך הכניסה באותו חלון
+    '$store.state.App.auth.user'(user) {
+      if (!user && this.$route.name !== 'login') this.$router.push('/login');
+    },
+  },
 };
 </script>
 

@@ -3,7 +3,7 @@
     <ul class="divide-y divide-gray-400">
       <li v-for="item in items" :key="item.id">
         <router-link
-          :to="`/articles/${encodeURIComponent(item.title)}/${item.id}`"
+          :to="route(item)"
           class="block transition duration-150 ease-in-out hover:bg-gray-80 focus:outline-none focus:bg-gray-80"
         >
           <div class="px-4 py-4 sm:px-6">
@@ -41,8 +41,16 @@
 </template>
 
 <script>
+import { articleRoute } from '../../helpers/talk';
+
 export default {
   name: 'WideList',
   props: ['items'],
+  methods: {
+    route(item) {
+      // דף חדש עדיין לא קיים באתר - נפתח לעריכה
+      return articleRoute(item.title, item.id);
+    },
+  },
 };
 </script>

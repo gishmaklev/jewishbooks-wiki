@@ -104,7 +104,7 @@
 
           <div>
             <h3 class="mb-2 font-bold text-gray-800">
-              התוכן שהגיע בקובץ
+              התוכן שלך
             </h3>
 
             <p class="mb-2 text-sm text-gray-600">
@@ -463,9 +463,14 @@ export default {
             this.progress.currentTitle = change.title;
 
             // קריאת התוכן העדכני מהאתר.
-            const currentContent = await this.$wiki.getArticle(
+            let currentContent = await this.$wiki.getArticle(
               change.title
             );
+
+            // דף חדש (למשל דף שיחה) שעדיין אינו קיים באתר
+            if (currentContent === undefined && change.baseContent === '') {
+              currentContent = '';
+            }
 
             if (typeof currentContent !== 'string') {
               throw new Error(
@@ -604,12 +609,30 @@ export default {
 
           this.progress.currentTitle = change.title;
 
-          await this.$wiki.edit(
-            change.title,
-            change.article.content,
-            change.summary,
-            false
-          );
+          let content = change.article.content;
+
+          if (await this.$wiki.hasConflict(change.title, change.baseContent)) {
+            const current = await this.$wiki.getArticlesByTitles([change.title]);
+            const decision = await this.askConflict(
+              { title: change.title, content },
+              current.length ? current[0].content : '',
+              'הדף השתנה באתר מאז תחילת העריכה. שלב את השינויים או דלג.'
+            );
+            if (decision.decision === 'skip') {
+              this.progress.done++;
+              continue;
+            }
+            if (decision.decision === 'edit') content = decision.content;
+          }
+
+          const result = await this.$wiki.edit(change.title, content, change.summary, false);
+
+          const newId =
+            String(change.id).startsWith('new:') && result && result.pageid;
+          this.$store.commit('Articles/UPDATE_ARTICLE', { id: change.id, content });
+          if (newId) {
+            this.$store.commit('Articles/REPLACE_ID', { oldId: change.id, newId });
+          }
 
           await this.deleteChange({
             id: change.id,
@@ -619,7 +642,7 @@ export default {
           this.progress.done++;
         }
 
-        window.alert('כל השינויים הועלו בהצלחה!');
+        window.alert('ההעלאה הסתיימה.');
 
       } catch (err) {
         console.error(err);

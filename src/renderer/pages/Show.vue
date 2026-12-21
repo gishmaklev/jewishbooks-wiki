@@ -18,7 +18,7 @@
       </div>
       <div class="relative flex">
         <router-link
-          :to="`/articles/${encodeURIComponent(title)}/${article.id}/edit`"
+          :to="editRoute"
           class="flex items-center p-2 mr-2 font-bold text-blue-500 transition bg-blue-100 rounded-md shadow hover:bg-blue-200"
         >
           <icon name="pencil" class="inline-block w-5 ml-2" />
@@ -31,7 +31,9 @@
     </div>
 
     <section class="mt-12 wiki">
-      <div v-if="!!wikitext" class="relative bg-white rounded shadow">
+      <talk-tabs :title="title" />
+      <discussion v-if="isDiscussion && loaded" :source="wikitext" @save="saveReply" />
+      <div v-else-if="!!wikitext" class="relative bg-white rounded shadow">
         <vue-wikitext :source="wikitext" class="w-full min-h-screen p-8" />
       </div>
       <div v-else-if="!!error" v-html="error" class="my-16 text-sm text-center text-red-500"></div>
@@ -48,15 +50,19 @@
 
 <script>
 import VueWikitext from '../components/VueWikitext';
+import TalkTabs from '../components/TalkTabs';
+import Discussion from '../components/Discussion';
+import { isTalk, articleRoute } from '../helpers/talk';
 import { mapState, mapActions } from 'vuex';
 
 export default {
   name: 'Show',
-  components: { VueWikitext },
+  components: { VueWikitext, TalkTabs, Discussion },
   data() {
     return {
       article: {},
       wikitext: '',
+      loaded: false,
       error: '',
       change: undefined,
       summary: {
@@ -66,13 +72,20 @@ export default {
     };
   },
   computed: {
-    ...mapState('Articles', ['articles']),
+    ...mapState('Articles', ['articles', 'beitMidrash']),
     ...mapState('App', ['online', 'auth']),
     title() {
       return decodeURIComponent(this.$route.params.title);
     },
     id() {
-      return Number(this.$route.params.id);
+      const id = this.$route.params.id;
+      return /^\d+$/.test(id) ? Number(id) : id;
+    },
+    isDiscussion() {
+      return isTalk(this.title) || (this.beitMidrash || []).some(p => String(p.id) === String(this.id));
+    },
+    editRoute() {
+      return articleRoute(this.title, this.id, true);
     },
   },
   methods: {
@@ -82,6 +95,7 @@ export default {
     },
     async showArticle() {
       const article = await this.getArticle(this.id);
+      this.loaded = !!article;
       if (article) {
         this.article = article;
         this.wikitext = article.content;
@@ -98,12 +112,15 @@ export default {
       console.log(`Downloaded page ${this.title}...`, { pageContent });
       const article = {
         id: this.id,
+        title: this.title,
         content: pageContent,
       };
+      this.loaded = true;
       this.article = article;
       this.wikitext = pageContent;
       this.change = undefined;
-      this.$store.dispatch('Articles/store', article);
+      await this.$store.dispatch('Articles/store', article);
+      await this.$store.dispatch('Articles/downloadTalkPages', { wiki: this.$wiki, titles: [this.title] });
     },
     async refreshChange() {
       let change = await this.getChange(this.article.id);
@@ -114,37 +131,20 @@ export default {
         this.change = undefined;
       }
     },
-    async saveChangesLocal() {
-      this.summary.show = false;
+    // שמירת תגובה מקומית; תועלה דרך "העריכות שלי"
+    async saveReply({ content, summary }) {
+      const old = await this.getChange(this.article.id);
       this.update({
-        article: {
-          id: this.article.id,
-          content: this.wikitext,
-        },
+        article: { id: this.article.id, title: this.title, content },
         change: {
           title: this.title,
           id: this.article.id,
-          summary: this.summary.message,
+          summary: old && old.summary && old.summary !== summary ? old.summary + '; ' + summary : summary,
           updatedAt: new Date(),
+          baseContent: old && typeof old.baseContent === 'string' ? old.baseContent : this.article.content,
         },
       });
-      this.refreshChange();
-    },
-    cancelChanges() {
-      this.summary.show = false;
-    },
-    async syncWikiArticle() {
-      await this.saveChangesLocal();
-      try {
-        const loginResult = await this.$wiki.logIn(this.auth.user.name, this.auth.user.password);
-        const editResult = await this.$wiki.edit(this.title, this.wikitext, this.summary.message, false);
-        await this.deleteChange({ id: this.change.id, force: true }); // delete the local change after uploading
-        this.refreshChange();
-        console.log({ loginResult, editResult });
-        window.alert('העמוד נשמר בהצלחה!');
-      } catch (err) {
-        console.error(err);
-      }
+      await this.showArticle();
     },
   },
   watch: {

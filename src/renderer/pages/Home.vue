@@ -60,6 +60,13 @@
       {{ message }}
     </p>
 
+    <router-link to="/recent" class="flex items-center justify-between p-4 mt-4 bg-white rounded shadow hover:bg-blue-50">
+      <span class="text-lg font-bold text-gray-800">
+        <icon name="bell" class="inline-block w-5 ml-2" />שינויים אחרונים
+      </span>
+      <span class="text-sm text-gray-600">{{ (history || []).length }} שינויים שהתקבלו</span>
+    </router-link>
+
     <tree-view
       :categories="categories"
       @download-category="downloadCategory"
@@ -74,6 +81,7 @@
 import { mapState, mapActions } from 'vuex';
 import TaskProgress from '../components/ui/TaskProgress';
 import TreeView from '../components/TreeView';
+import { isTalk, subjectTitle } from '../helpers/talk';
 
 const DOWNLOAD_BATCH_SIZE = 50;
 
@@ -106,6 +114,9 @@ export default {
       'articles',
       'changes',
       'lastSuccessfulSyncAt',
+      'history',
+      'beitMidrash',
+      'talkBackfillDone',
     ]),
     ...mapState('App', ['online']),
 
@@ -118,6 +129,8 @@ export default {
     ...mapActions('Articles', [
       'store',
       'setLastSuccessfulSync',
+      'downloadTalkPages',
+      'refreshBeitMidrash',
     ]),
 
     downloadCategory(category) {
@@ -241,6 +254,10 @@ export default {
 
               this.progress.done++;
             }
+            await this.downloadTalkPages({
+              wiki: this.$wiki,
+              titles: pages.map(page => page.title),
+            });
           } catch (error) {
             failed += batch.length;
             failedBatches++;
@@ -268,134 +285,135 @@ export default {
     async updateChangedPages() {
       if (this.progress.active || !this.online) return;
 
-      if (!this.$wiki || typeof this.$wiki.getArticle !== 'function') {
-        this.message = 'מנגנון קבלת הדפים מהאתר אינו זמין.';
-        return;
-      }
-
       const isFirstSync = !this.lastSuccessfulSyncAt;
-
-      const endTimestamp = new Date()
-        .toISOString()
-        .replace(/\.\d{3}Z$/, 'Z');
-
-      let startTimestamp = null;
-
-      if (!isFirstSync) {
-        startTimestamp = new Date(this.lastSuccessfulSyncAt)
-          .toISOString()
-          .replace(/\.\d{3}Z$/, 'Z');
-      }
+      const toStamp = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const endTimestamp = toStamp(new Date());
 
       this.message = '';
-
       this.progress = {
         active: true,
-        label: isFirstSync
-          ? 'בודק את כל הדפים השמורים מול האתר'
-          : 'בודק שינויים באתר',
+        label: 'בודק שינויים באתר',
         currentTitle: 'מתחיל...',
         total: 0,
         done: 0,
       };
 
       let updated = 0;
+      let added = 0;
       let protectedPages = 0;
       let failed = 0;
 
       try {
-        let pagesToUpdate = [];
+        const recentChanges = isFirstSync
+          ? []
+          : await this.$wiki.getRecentChanges(
+              toStamp(new Date(this.lastSuccessfulSyncAt)),
+              endTimestamp
+            );
 
-        if (isFirstSync) {
-          pagesToUpdate = [
-            ...new Set(
-              this.articles.map(article => String(article.id))
-            ),
-          ];
-        } else {
-          if (typeof this.$wiki.getRecentChanges !== 'function') {
-            throw new Error('מנגנון קבלת רשימת השינויים אינו זמין.');
-          }
+        const editsById = new Map();
+        recentChanges.forEach(change => {
+          const id = String(change.pageid);
+          if (!editsById.has(id)) editsById.set(id, []);
+          editsById.get(id).unshift({
+            user: change.user,
+            timestamp: change.timestamp,
+            comment: change.comment,
+            diff: change.newlen - change.oldlen,
+            bot: change.bot !== undefined,
+            isNew: change.new !== undefined,
+          });
+        });
 
-          const recentChanges = await this.$wiki.getRecentChanges(
-            startTimestamp,
-            endTimestamp
-          );
+        const localArticles = new Map(this.articles.map(a => [String(a.id), a]));
+        const localTitles = new Set(this.articles.map(a => a.title));
 
-          const changedPageIds = [
-            ...new Set(
-              recentChanges
-                .map(change => change.pageid)
-                .filter(id => id !== undefined && id !== null)
-                .map(String)
-            ),
-          ];
+        // דפי שיחה חדשים של דפים שכבר שמורים
+        const newTalkIds = recentChanges
+          .filter(
+            c =>
+              c.title &&
+              isTalk(c.title) &&
+              localTitles.has(subjectTitle(c.title)) &&
+              !localArticles.has(String(c.pageid))
+          )
+          .map(c => String(c.pageid));
 
-          const localIds = new Set(
-            this.articles.map(article => String(article.id))
-          );
+        const ids = isFirstSync
+          ? [...localArticles.keys()]
+          : [...editsById.keys()].filter(id => localArticles.has(id));
+        const wanted = [...new Set(ids.concat(newTalkIds))].filter(id => /^\d+$/.test(id));
 
-          pagesToUpdate = changedPageIds.filter(
-            id => localIds.has(id)
-          );
-        }
+        this.progress.total = wanted.length;
 
-        const localArticles = new Map(
-          this.articles.map(article => [String(article.id), article])
-        );
-
-        this.progress.total = pagesToUpdate.length;
-
-        if (!pagesToUpdate.length) {
-          this.progress.currentTitle = 'לא נמצאו דפים לעדכון.';
-        }
-
-        for (const pageId of pagesToUpdate) {
-          const article = localArticles.get(pageId);
-
-          if (!article) {
-            this.progress.done++;
-            continue;
-          }
-
-          this.progress.currentTitle =
-            article.title || `דף מספר ${pageId}`;
-
-          const hasLocalChanges = this.changes.some(
-            change => String(change.id) === pageId
-          );
-
-          if (hasLocalChanges) {
-            protectedPages++;
-            this.progress.done++;
-            continue;
-          }
+        for (let i = 0; i < wanted.length; i += DOWNLOAD_BATCH_SIZE) {
+          const batch = wanted.slice(i, i + DOWNLOAD_BATCH_SIZE);
+          const entries = [];
+          this.progress.currentTitle = `מעדכן קבוצה ${i / DOWNLOAD_BATCH_SIZE + 1}`;
 
           try {
-            const result = await this.$wiki.getArticle(Number(pageId));
+            for (const page of await this.$wiki.getArticles(batch)) {
+              const id = String(page.id);
+              const article = localArticles.get(id);
 
-            if (result === undefined || result === null) {
-              throw new Error('לא התקבל תוכן עדכני מהאתר');
-            }
+              if (article && this.changes.some(c => String(c.id) === id)) {
+                protectedPages++;
+                continue;
+              }
+              if (article && article.content === page.content) continue;
 
-            if (result !== article.content) {
-              this.$store.commit('Articles/UPDATE_ARTICLE', {
-                ...article,
-                content: result,
-                updatedAt: endTimestamp,
+              if (article) {
+                this.$store.commit('Articles/UPDATE_ARTICLE', {
+                  id: article.id,
+                  title: page.title,
+                  content: page.content,
+                  updatedAt: endTimestamp,
+                });
+                updated++;
+              } else {
+                await this.store(page);
+                added++;
+              }
+
+              entries.push({
+                key: id + '@' + endTimestamp,
+                id: page.id,
+                title: page.title,
+                syncedAt: endTimestamp,
+                oldContent: article ? article.content : '',
+                newContent: page.content,
+                edits: editsById.get(id) || [],
               });
-
-              updated++;
             }
           } catch (error) {
-            failed++;
-            console.error(
-              `Failed updating page ${pageId}:`,
-              error
-            );
+            failed += batch.length;
+            console.error('Failed updating batch', error);
           }
 
-          this.progress.done++;
+          if (entries.length) this.$store.commit('Articles/ADD_HISTORY', entries);
+          this.progress.done += batch.length;
+        }
+
+        if (!this.talkBackfillDone) {
+          this.progress.currentTitle = 'מוריד דפי שיחה (פעם אחת)';
+          // דפים שנשמרו בעבר בלי שם מקבלים את שמם מהאתר
+          const unnamed = this.articles.filter(a => !a.title && /^\d+$/.test(String(a.id)));
+          for (const page of await this.$wiki.getArticles(unnamed.map(a => a.id))) {
+            this.$store.commit('Articles/UPDATE_ARTICLE', {
+              id: localArticles.get(String(page.id)).id,
+              title: page.title,
+            });
+          }
+          added += await this.downloadTalkPages({
+            wiki: this.$wiki,
+            titles: this.articles.map(a => a.title),
+          });
+          this.$store.commit('Articles/SET_TALK_BACKFILL_DONE');
+        }
+
+        if ((this.beitMidrash || []).length) {
+          this.progress.currentTitle = 'מעדכן את בית המדרש';
+          await this.refreshBeitMidrash(this.$wiki);
         }
 
         if (failed === 0 && protectedPages === 0) {
@@ -408,20 +426,10 @@ export default {
         this.progress.active = false;
       }
 
-      if (failed) {
-        this.message =
-          `העדכון לא הושלם במלואו. עודכנו ${updated} דפים, ` +
-          `ויש ${failed} פעולות שנכשלו. הסנכרון ינסה לבדוק שוב.`;
-      } else {
-        this.message =
-          `העדכון הסתיים. עודכנו ${updated} דפים.` +
-          (isFirstSync
-            ? ' בוצעה בדיקה ראשונית של הדפים השמורים.'
-            : '') +
-          (protectedPages
-            ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים. נקודת הסנכרון לא קודמה, והם ייבדקו שוב.`
-            : '');
-      }
+      this.message =
+        (failed ? 'העדכון לא הושלם במלואו, והסנכרון ינסה שוב. ' : 'העדכון הסתיים. ') +
+        `עודכנו ${updated} דפים, נוספו ${added} דפים.` +
+        (protectedPages ? ` דולגו ${protectedPages} דפים עם שינויים מקומיים.` : '');
     },
 
     checkCategory(e) {

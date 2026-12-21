@@ -61,7 +61,10 @@ export default {
     };
   },
   methods: {
-    ...mapActions('App', ['showLogin', 'logoutUser']),
+    ...mapActions('App', ['logoutUser']),
+    showLogin() {
+      this.$router.push('/login');
+    },
     openSettings() {
       this.$router.push('/settings');
     },

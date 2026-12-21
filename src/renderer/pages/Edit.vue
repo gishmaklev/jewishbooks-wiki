@@ -19,7 +19,7 @@
       </div>
       <div class="relative flex">
         <router-link
-          :to="`/articles/${encodeURIComponent(title)}/${article.id}`"
+          :to="backRoute"
           class="flex items-center p-2 ml-2 text-red-500 transition bg-red-100 rounded-md shadow hover:bg-red-200"
         >
           <span>חזור</span>
@@ -56,7 +56,8 @@
     </div>
 
     <section class="mt-12 wiki">
-      <div v-if="!!wikitext" class="relative flex items-stretch">
+      <talk-tabs :title="title" />
+      <div v-if="loaded" class="relative flex items-stretch">
         <span
           class="absolute top-0 right-0 px-3 mr-2 text-sm font-semibold leading-5 text-green-600 transform -translate-y-1/2 bg-green-100 border-2 border-green-700 rounded-full"
         >
@@ -83,15 +84,18 @@
 
 <script>
 import VueWikitext from '../components/VueWikitext';
+import TalkTabs from '../components/TalkTabs';
+import { articleRoute } from '../helpers/talk';
 import { mapState, mapActions } from 'vuex';
 
 export default {
   name: 'Edit',
-  components: { VueWikitext },
+  components: { VueWikitext, TalkTabs },
   data() {
     return {
       article: {},
       wikitext: '',
+      loaded: false,
       error: '',
       change: undefined,
       summary: {
@@ -106,6 +110,11 @@ export default {
     title() {
       return decodeURIComponent(this.$route.params.title);
     },
+    backRoute() {
+      // לדף חדש שעדיין לא נשמר אין תצוגה - חוזרים לדף התוכן
+      const saved = this.articles.some(a => String(a.id) === String(this.article.id));
+      return saved ? articleRoute(this.title, this.article.id) : '/';
+    },
   },
   methods: {
     open(link) {
@@ -114,7 +123,17 @@ export default {
     ...mapActions('Articles', ['getArticle', 'getChange', 'deleteChange', 'update']),
 
     async showArticle() {
-      const article = await this.getArticle(this.$route.params.id);
+      const id = this.$route.params.id;
+      let article = await this.getArticle(id);
+
+      if (!article && String(id).startsWith('new:')) {
+        article = { id, title: this.title, content: '' };
+      }
+
+      this.loaded = !!article;
+      this.change = undefined;
+      this.summary.message = '';
+      this.wikitext = '';
 
       if (article) {
         this.article = article;
@@ -135,7 +154,10 @@ export default {
     },
 
     async saveChangesLocal() {
-      if (!this.summary.message) return;
+      if (!this.summary.message) {
+        this.summary.show = true; // חובה לכתוב סיכום עריכה
+        return false;
+      }
 
       this.summary.show = false;
 
@@ -149,6 +171,7 @@ export default {
       this.update({
         article: {
           id: this.article.id,
+          title: this.title,
           content: this.wikitext,
         },
         change: {
@@ -160,7 +183,9 @@ export default {
         },
       });
 
+      this.article = await this.getArticle(this.article.id);
       await this.refreshChange();
+      return true;
     },
 
     cancelChanges() {
@@ -168,13 +193,18 @@ export default {
     },
 
     async syncWikiArticle() {
-      await this.saveChangesLocal();
+      if (!(await this.saveChangesLocal())) return;
 
       try {
         const loginResult = await this.$wiki.logIn(
           this.auth.user.name,
           this.auth.user.password
         );
+
+        if (await this.$wiki.hasConflict(this.title, this.change.baseContent)) {
+          window.alert('הדף השתנה באתר. העלה אותו דרך "העריכות שלי" כדי לשלב את השינויים.');
+          return;
+        }
 
         const editResult = await this.$wiki.edit(
           this.title,
@@ -187,6 +217,11 @@ export default {
           id: this.change.id,
           force: true,
         });
+
+        if (String(this.article.id).startsWith('new:') && editResult && editResult.pageid) {
+          this.$store.commit('Articles/REPLACE_ID', { oldId: this.article.id, newId: editResult.pageid });
+          this.$router.replace(articleRoute(this.title, editResult.pageid));
+        }
 
         this.refreshChange();
 

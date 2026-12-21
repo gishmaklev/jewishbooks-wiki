@@ -1,5 +1,10 @@
 
+import { talkTitle, isTalk } from '../../helpers/talk';
+
 const electron = require('electron').remote;
+
+const HISTORY_LIMIT = 300;
+const BEIT_MIDRASH_CATEGORIES = ['קטגוריה:בית מדרש', 'קטגוריה:בית המדרש'];
 
 const state = {
   articles: [],
@@ -7,6 +12,15 @@ const state = {
 
   // מועד הסנכרון המוצלח האחרון מול האתר
   lastSuccessfulSyncAt: null,
+
+  // שינויים שהתקבלו מהאתר בעדכונים
+  history: [],
+
+  // דפי בית המדרש: { id, title }
+  beitMidrash: [],
+
+  // האם כבר הורדו דפי השיחה של הדפים שנשמרו בעבר
+  talkBackfillDone: false,
 };
 
 const mutations = {
@@ -16,9 +30,10 @@ const mutations = {
   },
 
   UPDATE_ARTICLE(state, article) {
+    const old = state.articles.find(a => String(a.id) === String(article.id));
     state.articles = [
       ...state.articles.filter(a => String(a.id) !== String(article.id)),
-      article,
+      { ...old, ...article }, // לא לאבד את שם הדף
     ];
   },
 
@@ -40,6 +55,29 @@ const mutations = {
     state.changes = state.changes.filter(
       c => String(c.id) !== String(id)
     );
+  },
+
+  // דף חדש שהועלה לאתר מקבל מזהה אמיתי
+  REPLACE_ID(state, { oldId, newId }) {
+    state.articles = state.articles.map(a =>
+      String(a.id) === String(oldId) ? { ...a, id: newId } : a
+    );
+  },
+
+  ADD_HISTORY(state, entries) {
+    state.history = [...entries, ...(state.history || [])].slice(0, HISTORY_LIMIT);
+  },
+
+  CLEAR_HISTORY(state) {
+    state.history = [];
+  },
+
+  SET_BEIT_MIDRASH(state, pages) {
+    state.beitMidrash = pages;
+  },
+
+  SET_TALK_BACKFILL_DONE(state) {
+    state.talkBackfillDone = true;
   },
 
   // SYNC
@@ -112,6 +150,50 @@ const actions = {
     ) {
       commit('DELETE_CHANGE', id);
     }
+  },
+
+  // דפי שיחה
+  async downloadTalkPages({ state, dispatch }, { wiki, titles }) {
+    const saved = new Set(state.articles.map(a => a.title));
+    const wanted = titles
+      .filter(title => title && !isTalk(title))
+      .map(talkTitle)
+      .filter(title => !saved.has(title));
+    const pages = await wiki.getArticlesByTitles(wanted);
+    for (const page of pages) {
+      await dispatch('store', page);
+    }
+    return pages.length;
+  },
+
+  // בית המדרש
+  async refreshBeitMidrash({ state, commit, dispatch }, wiki) {
+    const visited = new Set();
+    const members = new Map();
+    const queue = [...BEIT_MIDRASH_CATEGORIES];
+
+    while (queue.length) {
+      const category = queue.shift();
+      if (visited.has(category)) continue;
+      visited.add(category);
+
+      const list = await wiki.getPagesInCategory(category);
+      (list || []).forEach(item => {
+        if (Number(item.ns) === 14) queue.push(item.title);
+        else members.set(String(item.pageid), { id: item.pageid, title: item.title });
+      });
+    }
+
+    const pages = [...members.values()];
+    const saved = new Set(state.articles.map(a => String(a.id)));
+    const missing = pages.filter(p => !saved.has(String(p.id))).map(p => p.id);
+
+    for (const page of await wiki.getArticles(missing)) {
+      await dispatch('store', page);
+    }
+    await dispatch('downloadTalkPages', { wiki, titles: pages.map(p => p.title) });
+    commit('SET_BEIT_MIDRASH', pages);
+    return pages.length;
   },
 
   // SYNC

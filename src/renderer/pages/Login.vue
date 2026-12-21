@@ -90,6 +90,7 @@ export default {
       try {
         const loginResult = await this.$wiki.logIn(this.name, this.password);
         this.loginUser({ name: this.name, password: this.password });
+        this.$router.push('/');
       } catch (err) {
         this.err = err;
       }
