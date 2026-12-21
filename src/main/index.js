@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, ipcMain, globalShortcut, dialog } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 // import store from '../renderer/store'
 
 /**
@@ -25,12 +25,14 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       devTools: true,
+      backgroundThrottling: false,
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
       enableRemoteModule: true,
     },
   });
 
+  registerKeyboardShortcuts(mainWindow);
   mainWindow.loadURL(winURL);
 
   mainWindow.on('closed', () => {
@@ -38,27 +40,21 @@ function createWindow() {
   });
 }
 
-function registerKeyboardShortcuts() {
-  globalShortcut.register('CommandOrControl+Left', () => {
-    const window = BrowserWindow.getFocusedWindow();
-    if (window) {
-      window.webContents.executeJavaScript('window.history.back()');
+// קיצורי מקשים שפועלים רק בתוך חלון התוכנה, ולא תופסים אותם מתוכנות אחרות
+function registerKeyboardShortcuts(window) {
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    let script = null;
+    if ((input.control || input.meta) && input.code === 'KeyF') {
+      script = "window.dispatchEvent(new Event('open-search'))";
+    } else if (input.alt && input.code === 'ArrowLeft') {
+      script = 'window.history.back()';
+    } else if (input.alt && input.code === 'ArrowRight') {
+      script = 'window.history.forward()';
     }
-  });
-
-  globalShortcut.register('CommandOrControl+Right', () => {
-    const window = BrowserWindow.getFocusedWindow();
-    if (window) {
-      window.webContents.executeJavaScript('window.history.forward()');
-    }
-  });
-
-  globalShortcut.register('CommandOrControl+F', () => {
-    const window = BrowserWindow.getFocusedWindow();
-    if (window) {
-      window.webContents.executeJavaScript(`
-        window.dispatchEvent(new Event('open-search'))
-      `);
+    if (script) {
+      event.preventDefault();
+      window.webContents.executeJavaScript(script);
     }
   });
 }
@@ -72,7 +68,6 @@ ipcMain.on('login', (event, user) => {
 
 app.on('ready', () => {
   createWindow();
-  registerKeyboardShortcuts();
 });
 
 app.on('window-all-closed', () => {
