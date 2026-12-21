@@ -146,6 +146,7 @@
 </template>
 
 <script>
+import contentStore from '../helpers/contentStore';
 import WideList from '../components/ui/WideList';
 import TaskProgress from '../components/ui/TaskProgress';
 import { mapState, mapActions } from 'vuex';
@@ -190,10 +191,13 @@ export default {
     ...mapState('Articles', ['articles', 'changes']),
 
     myChanges() {
-      return this.changes.map(change => ({
-        ...change,
-        article: this.articles.find(article => article.id == change.id),
-      }));
+      return this.changes.map(change => {
+        const article = this.articles.find(a => a.id == change.id);
+        return {
+          ...change,
+          article: article && { ...article, content: contentStore.read(article.id) },
+        };
+      });
     },
   },
 

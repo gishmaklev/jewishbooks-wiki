@@ -50,6 +50,9 @@
         </div>
       </nav>
 
+      <tab-bar />
+      <job-bar />
+
       <main class="flex-1 overflow-auto bg-gray-200">
         <div class="px-4 px-5 py-6 pb-12 mx-auto max-w-7xl sm:px-6 lg:px-8">
           <slot />
@@ -64,10 +67,13 @@
 import Logo from '../components/Logo';
 import Search from '../components/ui/Search';
 import UserAvatar from '../components/ui/UserAvatar';
+import TabBar from '../components/ui/TabBar';
+import JobBar from '../components/ui/JobBar';
+import { initTabs, openTab } from '../helpers/tabs';
 import { mapState, mapActions } from 'vuex';
 
 export default {
-  components: { Logo, Search, UserAvatar },
+  components: { Logo, Search, UserAvatar, TabBar, JobBar },
   data() {
     return {
       searchIsOpen: false,
@@ -118,6 +124,23 @@ export default {
     window.addEventListener('offline', this.monitorOnlineStatus);
     window.addEventListener('open-search', () => (this.searchIsOpen = true));
     this.monitorOnlineStatus();
+    initTabs(this.$router);
+
+    // Ctrl+לחיצה או לחיצה על הגלגלת פותחים קישור בלשונית חדשה
+    this.openInTab = e => {
+      const isNewTab = e.type === 'auxclick' ? e.button === 1 : e.ctrlKey || e.metaKey;
+      const link = e.target.closest && e.target.closest('a[href^="#/"]');
+      if (!isNewTab || !link) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openTab(link.getAttribute('href').slice(1));
+    };
+    document.addEventListener('click', this.openInTab, true);
+    document.addEventListener('auxclick', this.openInTab, true);
+  },
+  beforeDestroy() {
+    document.removeEventListener('click', this.openInTab, true);
+    document.removeEventListener('auxclick', this.openInTab, true);
   },
 };
 </script>

@@ -1,7 +1,17 @@
 
 import { talkTitle, isTalk } from '../../helpers/talk';
+import contentStore from '../../helpers/contentStore';
 
 const electron = require('electron').remote;
+
+// שומר את התוכן בקובץ ומחזיר רק את פרטי הדף
+function meta(article) {
+  const { content, ...rest } = article;
+  if (content !== undefined && content !== null) contentStore.write(rest.id, content);
+  return rest;
+}
+
+const historyKey = key => 'history:' + key;
 
 const HISTORY_LIMIT = 300;
 const BEIT_MIDRASH_CATEGORIES = ['קטגוריה:בית מדרש', 'קטגוריה:בית המדרש'];
@@ -26,21 +36,47 @@ const state = {
 const mutations = {
   // ARTICLES
   CREATE_ARTICLE(state, article) {
-    state.articles.push(article);
+    state.articles = Object.freeze([...state.articles, Object.freeze(meta(article))]);
+  },
+
+  ADD_ARTICLES(state, pages) {
+    const ids = new Set(state.articles.map(a => String(a.id)));
+    const added = [];
+    const now = new Date().toISOString();
+    pages.forEach(({ id, title, content }) => {
+      if (ids.has(String(id))) return;
+      ids.add(String(id));
+      added.push(Object.freeze(meta({ id, title, content, downloadedAt: now })));
+    });
+    state.articles = Object.freeze([...state.articles, ...added]);
   },
 
   UPDATE_ARTICLE(state, article) {
-    const old = state.articles.find(a => String(a.id) === String(article.id));
-    state.articles = [
-      ...state.articles.filter(a => String(a.id) !== String(article.id)),
-      { ...old, ...article }, // לא לאבד את שם הדף
-    ];
+    const next = state.articles.slice();
+    const i = next.findIndex(a => String(a.id) === String(article.id));
+    const updated = Object.freeze({ ...(next[i] || {}), ...meta(article) });
+    if (i === -1) next.push(updated);
+    else next[i] = updated;
+    state.articles = Object.freeze(next);
   },
 
   DELETE_ARTICLE(state, id) {
-    state.articles = state.articles.filter(
-      a => String(a.id) !== String(id)
-    );
+    contentStore.remove(id);
+    state.articles = Object.freeze(state.articles.filter(a => String(a.id) !== String(id)));
+  },
+
+  // העברת נתונים מהמבנה הישן, שבו התוכן נשמר יחד עם כל המאגר
+  MIGRATE(state) {
+    if (state.articles.some(a => a.content !== undefined)) {
+      state.articles = state.articles.map(a => meta(a));
+    }
+    state.articles = Object.freeze(state.articles.map(a => Object.freeze(a)));
+    state.history = (state.history || []).map(entry => {
+      if (entry.newContent === undefined) return entry;
+      const { oldContent, newContent, ...rest } = entry;
+      contentStore.write(historyKey(rest.key), JSON.stringify({ oldContent, newContent }));
+      return { ...rest, size: newContent.length - oldContent.length };
+    });
   },
 
   // CHANGES
@@ -59,16 +95,27 @@ const mutations = {
 
   // דף חדש שהועלה לאתר מקבל מזהה אמיתי
   REPLACE_ID(state, { oldId, newId }) {
-    state.articles = state.articles.map(a =>
-      String(a.id) === String(oldId) ? { ...a, id: newId } : a
+    contentStore.write(newId, contentStore.read(oldId));
+    contentStore.remove(oldId);
+    state.articles = Object.freeze(
+      state.articles.map(a =>
+        String(a.id) === String(oldId) ? Object.freeze({ ...a, id: newId }) : a
+      )
     );
   },
 
   ADD_HISTORY(state, entries) {
-    state.history = [...entries, ...(state.history || [])].slice(0, HISTORY_LIMIT);
+    const added = entries.map(({ oldContent, newContent, ...rest }) => {
+      contentStore.write(historyKey(rest.key), JSON.stringify({ oldContent, newContent }));
+      return { ...rest, size: newContent.length - oldContent.length };
+    });
+    const all = [...added, ...(state.history || [])];
+    all.slice(HISTORY_LIMIT).forEach(e => contentStore.remove(historyKey(e.key)));
+    state.history = all.slice(0, HISTORY_LIMIT);
   },
 
   CLEAR_HISTORY(state) {
+    (state.history || []).forEach(e => contentStore.remove(historyKey(e.key)));
     state.history = [];
   },
 
@@ -89,27 +136,19 @@ const mutations = {
 const actions = {
   // ARTICLES
   getArticle: ({ state }, id) => {
-    return state.articles.find(
-      a => String(a.id) === String(id)
-    );
+    const article = state.articles.find(a => String(a.id) === String(id));
+    return article && { ...article, content: contentStore.read(article.id) || '' };
   },
 
   async store({ state, commit }, article) {
-    const existing = state.articles.find(
-      a => String(a.id) === String(article.id)
-    );
-
-    if (existing) {
-      return existing;
-    }
+    const existing = state.articles.find(a => String(a.id) === String(article.id));
+    if (existing) return existing;
 
     const articleToStore = {
       ...article,
       downloadedAt: article.downloadedAt || new Date().toISOString(),
     };
-
     commit('CREATE_ARTICLE', articleToStore);
-
     return articleToStore;
   },
 
@@ -152,22 +191,21 @@ const actions = {
     }
   },
 
-  // דפי שיחה
-  async downloadTalkPages({ state, dispatch }, { wiki, titles }) {
+  // דפי שיחה: מורידים רק את אלה שקיימים באתר
+  async downloadTalkPages({ state, commit }, { wiki, titles }) {
+    const existing = await wiki.getTalkIndex();
     const saved = new Set(state.articles.map(a => a.title));
     const wanted = titles
       .filter(title => title && !isTalk(title))
       .map(talkTitle)
-      .filter(title => !saved.has(title));
+      .filter(title => existing.has(title) && !saved.has(title));
+    if (!wanted.length) return 0;
     const pages = await wiki.getArticlesByTitles(wanted);
-    for (const page of pages) {
-      await dispatch('store', page);
-    }
+    commit('ADD_ARTICLES', pages);
     return pages.length;
   },
 
-  // בית המדרש
-  async refreshBeitMidrash({ state, commit, dispatch }, wiki) {
+  async listBeitMidrash({ commit }, wiki) {
     const visited = new Set();
     const members = new Map();
     const queue = [...BEIT_MIDRASH_CATEGORIES];
@@ -185,15 +223,8 @@ const actions = {
     }
 
     const pages = [...members.values()];
-    const saved = new Set(state.articles.map(a => String(a.id)));
-    const missing = pages.filter(p => !saved.has(String(p.id))).map(p => p.id);
-
-    for (const page of await wiki.getArticles(missing)) {
-      await dispatch('store', page);
-    }
-    await dispatch('downloadTalkPages', { wiki, titles: pages.map(p => p.title) });
     commit('SET_BEIT_MIDRASH', pages);
-    return pages.length;
+    return pages;
   },
 
   // SYNC

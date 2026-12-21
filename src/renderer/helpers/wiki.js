@@ -51,7 +51,8 @@ export default class wikiAPI {
     server: 'wiki.jewishbooks.org.il',
     path: '/mediawiki',
     port: 443,
-    debug: true,
+    debug: false,
+    concurrency: 6,
   });
 
   logIn = util.promisify(this.Bot.logIn).bind(this.Bot);
@@ -228,7 +229,7 @@ export default class wikiAPI {
       const params = {
         action: 'query',
         prop: 'revisions',
-        rvprop: 'ids|content',
+        rvprop: 'ids|content|user|timestamp',
         rvslots: 'main',
         ...query,
         ...(continuation || {}),
@@ -241,7 +242,7 @@ export default class wikiAPI {
             return;
           }
           resolve({ info, next });
-        });
+        }, 'POST'); // POST - שמות בעברית ארוכים מדי לכתובת (שגיאה 414)
       });
 
       const pages = (response.info && response.info.pages) || {};
@@ -257,7 +258,13 @@ export default class wikiAPI {
             : revision['*'];
 
         if (content === undefined || content === null) return;
-        results.push({ id: page.pageid, title: page.title, content });
+        results.push({
+          id: page.pageid,
+          title: page.title,
+          content,
+          user: revision.user,
+          timestamp: revision.timestamp,
+        });
       });
 
       continuation = response.next || null;
@@ -302,6 +309,29 @@ export default class wikiAPI {
       callback(null, content, redirectInfo);
     });
   });
+
+  // רשימת דפי השיחה הקיימים באתר (נשמרת ל-10 דקות)
+  getTalkIndex = () => {
+    if (this.talkIndex && Date.now() - this.talkIndexAt < 600000) return this.talkIndex;
+
+    const list = apnamespace =>
+      new Promise((resolve, reject) => {
+        this.Bot.getAll(
+          { action: 'query', list: 'allpages', apnamespace, aplimit: 'max' },
+          'allpages',
+          (err, pages) => (err ? reject(err) : resolve(pages || []))
+        );
+      });
+
+    this.talkIndexAt = Date.now();
+    this.talkIndex = Promise.all([1, 5, 15].map(list))
+      .then(lists => new Set([].concat(...lists).map(p => p.title)))
+      .catch(err => {
+        this.talkIndex = null;
+        throw err;
+      });
+    return this.talkIndex;
+  };
 
   // האם התוכן באתר שונה מהתוכן שממנו התחילה העריכה
   hasConflict = async (title, baseContent) => {

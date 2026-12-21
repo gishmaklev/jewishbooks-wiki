@@ -1,5 +1,9 @@
 import merge from 'deepmerge';
 import Store from 'electron-store';
+import throttle from 'lodash/throttle';
+
+// בזמן הורדה לא כותבים את המאגר לדיסק אחרי כל שינוי
+const BULK = ['Articles/ADD_ARTICLES', 'Articles/ADD_HISTORY'];
 
 const STORAGE_NAME = 'vuex';
 const STORAGE_KEY = 'state';
@@ -92,11 +96,21 @@ class PersistedState {
   }
 
   subscribeOnChanges() {
+    let latest = null;
+    const later = throttle(
+      () => latest && this.setState(latest),
+      10000,
+      { leading: false }
+    );
+    window.addEventListener('beforeunload', () => later.flush());
+
     this.store.subscribe((mutation, state) => {
+      latest = state;
       if (this.blacklist && this.blacklist(mutation)) return;
       if (this.whitelist && !this.whitelist(mutation)) return;
 
-      this.setState(state);
+      if (BULK.includes(mutation.type)) later();
+      else this.setState(state);
     });
   }
 }

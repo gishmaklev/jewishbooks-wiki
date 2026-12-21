@@ -84,6 +84,9 @@
 
 <script>
 import VueWikitext from '../components/VueWikitext';
+// טקסט שעדיין לא נשמר, כדי שלא יאבד במעבר בין לשוניות
+const drafts = {};
+
 import TalkTabs from '../components/TalkTabs';
 import { articleRoute } from '../helpers/talk';
 import { mapState, mapActions } from 'vuex';
@@ -137,7 +140,8 @@ export default {
 
       if (article) {
         this.article = article;
-        this.wikitext = article.content;
+        this.wikitext =
+          drafts[article.id] !== undefined ? drafts[article.id] : article.content;
         this.refreshChange();
       }
     },
@@ -183,6 +187,7 @@ export default {
         },
       });
 
+      delete drafts[this.article.id];
       this.article = await this.getArticle(this.article.id);
       await this.refreshChange();
       return true;
@@ -235,6 +240,11 @@ export default {
   },
 
   watch: {
+    wikitext(value) {
+      if (!this.loaded || !this.article.id) return;
+      if (value === this.article.content) delete drafts[this.article.id];
+      else drafts[this.article.id] = value;
+    },
     $route(to, from) {
       this.showArticle();
     },

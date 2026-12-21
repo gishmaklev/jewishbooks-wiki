@@ -10,13 +10,14 @@
     >
       <list
         :busy="busy"
-        :checkbox="i === 0"
+        :checkbox="custom"
+        :selected-ids="selected"
+        :inherited="isInherited(i)"
         :list="col"
         :size="i === 0 ? 'large' : 'medium'"
-        :ref="`column${i}`"
         @download-category="$emit('download-category', $event)"
         @select="selectItem($event, i)"
-        @check="$emit('check', $event)"
+        @toggle="$emit('toggle', $event)"
       />
     </section>
   </div>
@@ -28,30 +29,23 @@ import List from './List';
 export default {
   name: 'TreeView',
   components: { List },
-  props: ['categories', 'busy'],
+  props: ['categories', 'busy', 'custom', 'selected'],
   data() {
     return {
       columns: [this.categories],
+      parents: [], // הקטגוריה שנפתחה בכל טור
     };
   },
-  watch: {
-    '$route.query': {
-      immediate: true,
-      handler: function() {
-        // select the category by the index in the route query `?cat=0`
-        const queryCatIndex = this.$route.query.cat;
-        if (typeof queryCatIndex == 'number' && this.$refs.column0) {
-          this.$refs.column0[0] && this.$refs.column0[0].select(this.categories[queryCatIndex], queryCatIndex);
-        }
-      },
-    },
-  },
   methods: {
+    // אם קטגוריית אב מסומנת - כל מה שתחתיה מסומן
+    isInherited(i) {
+      return this.parents.slice(0, i).some(p => this.selected[p.pageid]);
+    },
     selectItem(item, i) {
-      // remove all columns after
-      this.columns.length > i && this.columns.splice(i + 1);
-      // insert new column
-      item.subcats && item.subcats.length && this.columns.push(item.subcats);
+      this.columns.splice(i + 1);
+      this.parents.splice(i);
+      this.parents.push(item);
+      if (item.subcats && item.subcats.length) this.columns.push(item.subcats);
     },
   },
 };

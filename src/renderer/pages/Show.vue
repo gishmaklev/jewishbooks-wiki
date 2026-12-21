@@ -32,7 +32,7 @@
 
     <section class="mt-12 wiki">
       <talk-tabs :title="title" />
-      <discussion v-if="isDiscussion && loaded" :source="wikitext" @save="saveReply" />
+      <discussion v-if="isDiscussion && loaded" :key="id" :source="wikitext" @save="saveReply" />
       <div v-else-if="!!wikitext" class="relative bg-white rounded shadow">
         <vue-wikitext :source="wikitext" class="w-full min-h-screen p-8" />
       </div>

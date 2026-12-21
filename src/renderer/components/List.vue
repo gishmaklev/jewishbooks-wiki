@@ -9,10 +9,12 @@
     >
       <div class="flex items-center px-3 py-2">
         <div class="flex items-center flex-1 min-w-0">
-          <div v-if="checkbox" class="flex-shrink-0">
+          <div v-if="checkbox" class="flex-shrink-0" @click.stop>
             <input
               type="checkbox"
-              @change="$emit('check', { value: $event.target.checked, category: item.title, i })"
+              :checked="inherited || !!selectedIds[item.pageid]"
+              :disabled="inherited"
+              @change="$emit('toggle', { item, value: $event.target.checked })"
               class="form-checkbox"
             />
           </div>
@@ -38,7 +40,7 @@
         </div>
         <div v-if="item.type == 'subcat'" class="flex items-center actions">
           <button
-            v-if="!checkbox && !busy"
+            v-if="!busy"
             title="הורד קטגוריה זו"
             @click="$emit('download-category', item)"
             :class="[online ? '' : 'opacity-25']"
@@ -85,7 +87,7 @@ import { mapState, mapActions } from 'vuex';
 
 export default {
   name: 'List',
-  props: ['list', 'size', 'checkbox', 'busy'],
+  props: ['list', 'size', 'checkbox', 'busy', 'selectedIds', 'inherited'],
   data() {
     return {
       selected: null,
@@ -94,11 +96,14 @@ export default {
   computed: {
     ...mapState('Articles', ['articles']),
     ...mapState('App', ['online']),
+    savedIds() {
+      return new Set(this.articles.map(a => String(a.id)));
+    },
   },
   methods: {
     ...mapActions('Articles', ['store']),
     isSaved(id) {
-      return !!this.articles.find(a => a.id == id);
+      return this.savedIds.has(String(id));
     },
     async downloadArticle({ pageid: id, title }) {
       if (this.busy || !this.online) return;

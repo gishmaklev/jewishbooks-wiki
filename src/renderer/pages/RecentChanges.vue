@@ -28,11 +28,18 @@
         </div>
         <ul class="px-3 pb-2 text-sm text-gray-600">
           <li v-for="(edit, i) in item.edits" :key="i">
-            {{ time(edit.timestamp) }} · {{ edit.user }}
+            {{ time(edit.timestamp) }} ·
+            <button class="font-bold text-blue-700" @click="userTalk(edit.user, $event)">{{ edit.user }}</button>
+            (<button class="text-blue-700" @click="userTalk(edit.user, $event)">שיחה</button>)
             <span v-if="edit.isNew" class="font-bold">· חדש</span>
             <span v-if="edit.bot">· בוט</span>
             <span dir="ltr">({{ edit.diff > 0 ? '+' : '' }}{{ edit.diff }})</span>
             <span v-if="edit.comment">· {{ edit.comment }}</span>
+          </li>
+          <li v-if="!item.edits.length && item.lastUser">
+            עורך אחרון:
+            <button class="font-bold text-blue-700" @click="userTalk(item.lastUser, $event)">{{ item.lastUser }}</button>
+            (<button class="text-blue-700" @click="userTalk(item.lastUser, $event)">שיחה</button>)
           </li>
         </ul>
         <table v-if="open === item.key" class="w-full text-sm border-t table-fixed">
@@ -56,6 +63,8 @@
 
 <script>
 import { mapState } from 'vuex';
+import openPage from '../helpers/openPage';
+import contentStore from '../helpers/contentStore';
 import diffRows from '../helpers/diff';
 import { articleRoute } from '../helpers/talk';
 
@@ -87,7 +96,11 @@ export default {
     },
     rows() {
       const item = (this.history || []).find(h => h.key === this.open);
-      return item ? diffRows(item.oldContent, item.newContent) : [];
+      if (!item) return [];
+      const saved = contentStore.read('history:' + item.key);
+      if (!saved) return [];
+      const { oldContent, newContent } = JSON.parse(saved);
+      return diffRows(oldContent, newContent, Infinity); // כל הדף
     },
   },
   methods: {
@@ -95,10 +108,13 @@ export default {
       return articleRoute(item.title, item.id);
     },
     size(item) {
-      return item.newContent.length - item.oldContent.length;
+      return item.size || 0;
     },
     time(timestamp) {
       return new Date(timestamp).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+    },
+    userTalk(user, event) {
+      openPage(this, 'שיחת משתמש:' + user, event.ctrlKey);
     },
     toggle(key) {
       this.open = this.open === key ? null : key;

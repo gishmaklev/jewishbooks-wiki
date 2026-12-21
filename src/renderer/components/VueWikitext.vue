@@ -5,6 +5,7 @@
 <script>
 import wiky from '../helpers/parser/wiky';
 import fuzeSearch from '../helpers/search';
+import { openTab } from '../helpers/tabs';
 
 export default {
   name: 'VueWikitext',
@@ -40,7 +41,9 @@ export default {
         const results = fuzeSearch.search(title);
         console.log({ title }, results);
         if (results.length) {
-          this.$router.push(`/articles/${encodeURIComponent(results[0].title)}/${results[0].pageid}`);
+          const path = `/articles/${encodeURIComponent(results[0].title)}/${results[0].pageid}`;
+          if (e.ctrlKey || e.metaKey) openTab(path);
+          else this.$router.push(path);
         }
       }
     },
