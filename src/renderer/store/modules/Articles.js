@@ -4,6 +4,9 @@ const electron = require('electron').remote;
 const state = {
   articles: [],
   changes: [],
+
+  // מועד הסנכרון המוצלח האחרון מול האתר
+  lastSuccessfulSyncAt: null,
 };
 
 const mutations = {
@@ -38,11 +41,15 @@ const mutations = {
       c => String(c.id) !== String(id)
     );
   },
+
+  // SYNC
+  SET_LAST_SUCCESSFUL_SYNC(state, timestamp) {
+    state.lastSuccessfulSyncAt = timestamp;
+  },
 };
 
 const actions = {
   // ARTICLES
-
   getArticle: ({ state }, id) => {
     return state.articles.find(
       a => String(a.id) === String(id)
@@ -50,7 +57,6 @@ const actions = {
   },
 
   async store({ state, commit }, article) {
-    // אם הדף כבר שמור, לא שומרים אותו פעם נוספת
     const existing = state.articles.find(
       a => String(a.id) === String(article.id)
     );
@@ -93,7 +99,6 @@ const actions = {
   },
 
   // CHANGES
-
   getChange: ({ state }, id) => {
     return state.changes.find(
       a => String(a.id) === String(id)
@@ -107,6 +112,11 @@ const actions = {
     ) {
       commit('DELETE_CHANGE', id);
     }
+  },
+
+  // SYNC
+  setLastSuccessfulSync({ commit }, timestamp) {
+    commit('SET_LAST_SUCCESSFUL_SYNC', timestamp);
   },
 };
 
