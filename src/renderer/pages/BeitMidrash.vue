@@ -16,6 +16,22 @@
       </button>
     </div>
 
+    <label class="flex items-center mt-2 text-sm">
+      <input type="checkbox" :checked="$store.state.Settings.skipTalk" @change="$store.commit('Settings/SET', { key: 'skipTalk', value: $event.target.checked })" class="ml-2 form-checkbox" />
+      ללא דפי שיחה
+    </label>
+
+    <div class="grid grid-cols-2 gap-4 mt-4 md:grid-cols-5">
+      <button
+        v-for="name in cubes"
+        :key="name"
+        @click="openCube(name, $event)"
+        class="h-32 text-xl font-bold text-gray-800 bg-white border-t-4 border-indigo-500 rounded-lg shadow hover:bg-blue-50"
+      >
+        {{ name }}
+      </button>
+    </div>
+
     <input v-model="filter" class="w-full mt-4 form-input" placeholder="סינון לפי שם" />
 
     <ul class="mt-4 bg-white rounded shadow">
@@ -31,13 +47,14 @@
 
 <script>
 import { mapState } from 'vuex';
-import { articleRoute } from '../helpers/talk';
+import { articleRoute, BEIT_MIDRASH_PREFIX } from '../helpers/talk';
+import openPage from '../helpers/openPage';
 import { job, downloadBeitMidrash } from '../helpers/jobs';
 
 export default {
   name: 'BeitMidrash',
   data() {
-    return { job, filter: '' };
+    return { job, filter: '', cubes: ['פרשת שבוע', 'תלמוד בבלי', 'מועדים', 'הלכה', 'שונות'] };
   },
   computed: {
     ...mapState('App', ['online']),
@@ -53,6 +70,9 @@ export default {
   methods: {
     route(page) {
       return articleRoute(page.title, page.id);
+    },
+    openCube(name, e) {
+      openPage(this, BEIT_MIDRASH_PREFIX + '/' + name, e.ctrlKey);
     },
     refresh() {
       downloadBeitMidrash(this.$store, this.$wiki);

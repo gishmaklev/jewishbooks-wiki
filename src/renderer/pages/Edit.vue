@@ -1,8 +1,6 @@
 
 <template>
   <div class="py-8">
-    <p class="text-gray-600">כאן אפשר לערוך דף ויקי גם אופליין</p>
-
     <div class="flex items-center justify-between space-x-2">
       <div>
         <h1 class="text-3xl font-black text-gray-800">
@@ -20,7 +18,7 @@
       <div class="relative flex">
         <router-link
           :to="backRoute"
-          class="flex items-center p-2 ml-2 text-red-500 transition bg-red-100 rounded-md shadow hover:bg-red-200"
+          class="same-tab flex items-center p-2 ml-2 text-red-500 transition bg-red-100 rounded-md shadow hover:bg-red-200"
         >
           <span>חזור</span>
         </router-link>
@@ -57,6 +55,11 @@
 
     <section class="mt-12 wiki">
       <talk-tabs :title="title" />
+      <div v-if="loaded" class="flex flex-wrap mb-4 text-xs text-gray-700 bg-white rounded shadow">
+        <button v-for="a in actions" :key="a.label" class="px-3 py-2 hover:bg-gray-200" @mousedown.prevent @click="a.run">
+          {{ a.label }}
+        </button>
+      </div>
       <div v-if="loaded" class="relative flex items-stretch">
         <span
           class="absolute top-0 right-0 px-3 mr-2 text-sm font-semibold leading-5 text-green-600 transform -translate-y-1/2 bg-green-100 border-2 border-green-700 rounded-full"
@@ -64,6 +67,7 @@
           עריכה
         </span>
         <textarea
+          ref="editor"
           v-model="wikitext"
           class="w-full min-h-screen p-4 pt-6 ml-4 bg-white form-input focus:outline-none"
         ></textarea>
@@ -73,7 +77,7 @@
           >
             תצוגה
           </span>
-          <vue-wikitext :source="wikitext" />
+          <vue-wikitext :source="wikitext" :title="title" />
         </div>
       </div>
       <div v-else-if="!!error" v-html="error" class="my-16 text-sm text-center text-red-500"></div>
@@ -88,6 +92,7 @@ import VueWikitext from '../components/VueWikitext';
 const drafts = {};
 
 import TalkTabs from '../components/TalkTabs';
+import { clipboard } from 'electron';
 import { articleRoute } from '../helpers/talk';
 import { mapState, mapActions } from 'vuex';
 
@@ -101,6 +106,19 @@ export default {
       loaded: false,
       error: '',
       change: undefined,
+      actions: [
+        { label: 'גזור', run: () => this.command('cut') },
+        { label: 'העתק', run: () => this.command('copy') },
+        { label: 'הדבק', run: () => this.insert(clipboard.readText()) },
+        { label: 'בטל', run: () => this.command('undo') },
+        { label: 'בצע שוב', run: () => this.command('redo') },
+        { label: 'מודגש', run: () => this.wrap("'''", "'''") },
+        { label: 'קישור לדף', run: () => this.wrap('[[', ']]') },
+        { label: 'כותרת', run: () => this.wrap('== ', ' ==') },
+        { label: 'הערת שוליים', run: () => this.wrap('<ref>', '</ref>') },
+        { label: 'הערה נסתרת', run: () => this.wrap('<!-- ', ' -->') },
+        { label: 'חתימה', run: () => this.insert('~~~~') },
+      ],
       summary: {
         show: false,
         message: '',
@@ -111,7 +129,7 @@ export default {
     ...mapState('Articles', ['articles']),
     ...mapState('App', ['online', 'auth']),
     title() {
-      return decodeURIComponent(this.$route.params.title);
+      return this.$route.params.title;
     },
     backRoute() {
       // לדף חדש שעדיין לא נשמר אין תצוגה - חוזרים לדף התוכן
@@ -120,6 +138,24 @@ export default {
     },
   },
   methods: {
+    command(name) {
+      this.$refs.editor.focus();
+      document.execCommand(name);
+    },
+    // insertText שומר על אפשרות הביטול
+    insert(text) {
+      if (!text) return;
+      this.$refs.editor.focus();
+      document.execCommand('insertText', false, text);
+    },
+    wrap(before, after) {
+      const el = this.$refs.editor;
+      el.focus();
+      const start = el.selectionStart;
+      const chosen = el.value.slice(start, el.selectionEnd);
+      this.insert(before + chosen + after);
+      if (!chosen) el.setSelectionRange(start + before.length, start + before.length);
+    },
     open(link) {
       this.$electron.shell.openExternal(link);
     },

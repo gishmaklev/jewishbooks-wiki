@@ -1,16 +1,14 @@
-import { articleRoute } from './talk';
-import { openTab } from './tabs';
+import { articleRoute, isDiscussionTitle } from './talk';
+import follow from './follow';
 
-// פותח דף לפי שמו: מהמחשב, מהאתר, ואם אינו קיים - לעריכה
+// פותח דף לפי שמו: מהמחשב, מהאתר, ואם אינו קיים - ליצירה
 export default async function openPage(vm, title, newTab) {
-  const go = path => (newTab ? openTab(path) : vm.$router.push(path));
-  const { articles, beitMidrash } = vm.$store.state.Articles;
+  const go = path => follow(vm, path, newTab);
+  const { articles } = vm.$store.state.Articles;
   const local = articles.find(a => a.title === title);
   if (local) return go(articleRoute(title, local.id));
 
-  const known = vm.$jewishBooks.pages
-    .concat((beitMidrash || []).map(p => ({ title: p.title, pageid: p.id })))
-    .find(p => p.title === title);
+  const known = vm.$jewishBooks.pages.find(p => p.title === title);
   if (known && articles.some(a => String(a.id) === String(known.pageid))) {
     return go(articleRoute(title, known.pageid));
   }
@@ -21,9 +19,12 @@ export default async function openPage(vm, title, newTab) {
       if (pages.length) {
         await vm.$store.dispatch('Articles/store', {
           id: pages[0].id,
-          title: pages[0].title,
+          title,
           content: pages[0].content,
         });
+        vm.$store
+          .dispatch('Articles/downloadTalkPages', { wiki: vm.$wiki, titles: [title] })
+          .catch(console.error);
         return go(articleRoute(title, pages[0].id));
       }
     } catch (err) {
@@ -31,5 +32,6 @@ export default async function openPage(vm, title, newTab) {
       return window.alert('לא ניתן היה לבדוק את הדף באתר.');
     }
   }
-  go(articleRoute(title, 'new:' + title, true));
+  // בדף דיון מוסיפים הערה מתוך התצוגה; דף רגיל נפתח לעריכה
+  go(articleRoute(title, 'new:' + title, !isDiscussionTitle(title)));
 }

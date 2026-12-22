@@ -31,6 +31,9 @@ const state = {
 
   // האם כבר הורדו דפי השיחה של הדפים שנשמרו בעבר
   talkBackfillDone: false,
+
+  // דפים שהמשתמש הנוכחי ערך באתר
+  myPages: [],
 };
 
 const mutations = {
@@ -123,6 +126,10 @@ const mutations = {
     state.beitMidrash = pages;
   },
 
+  SET_MY_PAGES(state, titles) {
+    state.myPages = Object.freeze(titles);
+  },
+
   SET_TALK_BACKFILL_DONE(state) {
     state.talkBackfillDone = true;
   },
@@ -192,7 +199,8 @@ const actions = {
   },
 
   // דפי שיחה: מורידים רק את אלה שקיימים באתר
-  async downloadTalkPages({ state, commit }, { wiki, titles }) {
+  async downloadTalkPages({ state, commit, rootState }, { wiki, titles }) {
+    if (rootState.Settings.skipTalk) return 0;
     const existing = await wiki.getTalkIndex();
     const saved = new Set(state.articles.map(a => a.title));
     const wanted = titles

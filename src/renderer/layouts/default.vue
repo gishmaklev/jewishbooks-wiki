@@ -1,6 +1,6 @@
 <template>
   <div class="flex items-stretch h-screen" dir="rtl">
-    <div class="flex flex-col items-center px-2 py-4 bg-gray-900 draggable">
+    <div class="flex flex-col items-center px-2 py-4 overflow-y-auto bg-gray-900 draggable keep-dark">
       <logo class="flex-shrink-0 w-16" />
       <nav class="my-8 space-y-6">
         <router-link
@@ -24,9 +24,13 @@
     </div>
     <div class="flex flex-col flex-1 overflow-hidden bg-white">
       <!-- TOP BAR -->
-      <nav class="bg-gray-800 border-b border-gray-700 draggable">
+      <nav class="bg-gray-800 border-b border-gray-700 draggable keep-dark">
         <div class="mx-auto max-w-7xl sm:px-6 lg:px-8">
           <div class="flex items-center justify-end h-16 px-4 sm:px-0">
+            <div class="flex ml-auto text-2xl text-gray-300 no-drag">
+              <button @click="go(-1)" :disabled="!canGo(-1)" title="חזרה אחורה" class="px-3 disabled:opacity-25">→</button>
+              <button @click="go(1)" :disabled="!canGo(1)" title="קדימה" class="px-3 disabled:opacity-25">←</button>
+            </div>
             <div class="w-3 h-3 ml-4 rounded-full" :class="online ? 'bg-green-400' : 'bg-orange-400'"></div>
             <div class="flex items-center">
               <button
@@ -52,6 +56,7 @@
 
       <tab-bar />
       <job-bar />
+      <text-tools />
 
       <main class="flex-1 overflow-auto bg-gray-200">
         <div class="px-4 px-5 py-6 pb-12 mx-auto max-w-7xl sm:px-6 lg:px-8">
@@ -69,11 +74,13 @@ import Search from '../components/ui/Search';
 import UserAvatar from '../components/ui/UserAvatar';
 import TabBar from '../components/ui/TabBar';
 import JobBar from '../components/ui/JobBar';
-import { initTabs, openTab } from '../helpers/tabs';
+import TextTools from '../components/ui/TextTools';
+import { initTabs, openTab, go, canGo } from '../helpers/tabs';
+import follow from '../helpers/follow';
 import { mapState, mapActions } from 'vuex';
 
 export default {
-  components: { Logo, Search, UserAvatar, TabBar, JobBar },
+  components: { Logo, Search, UserAvatar, TabBar, JobBar, TextTools },
   data() {
     return {
       searchIsOpen: false,
@@ -88,6 +95,11 @@ export default {
           to: { name: 'home' },
           label: 'בית',
           icon: 'home',
+        },
+        {
+          to: { name: 'search' },
+          label: 'חיפוש',
+          icon: 'search',
         },
         {
           to: { name: 'changes' },
@@ -106,6 +118,16 @@ export default {
           icon: 'users',
         },
         {
+          to: { name: 'forum' },
+          label: 'פורום עורכי סטנדר',
+          icon: 'people',
+        },
+        {
+          to: { name: 'updates' },
+          label: 'עדכונים',
+          icon: 'refresh',
+        },
+        {
           to: { name: 'settings' },
           label: 'הגדרות',
           icon: 'cog',
@@ -115,6 +137,8 @@ export default {
   },
   methods: {
     ...mapActions('App', ['goOnline', 'goOffline']),
+    go,
+    canGo,
     monitorOnlineStatus() {
       navigator.onLine ? this.goOnline() : this.goOffline();
     },
@@ -126,21 +150,44 @@ export default {
     this.monitorOnlineStatus();
     initTabs(this.$router);
 
-    // Ctrl+לחיצה או לחיצה על הגלגלת פותחים קישור בלשונית חדשה
-    this.openInTab = e => {
-      const isNewTab = e.type === 'auxclick' ? e.button === 1 : e.ctrlKey || e.metaKey;
+    // קישורים לדפים נפתחים לפי ההגדרות; Ctrl או גלגלת - תמיד בלשונית חדשה
+    this.linkHandler = e => {
+      const middle = e.type === 'auxclick';
+      if (middle && e.button !== 1) return;
       const link = e.target.closest && e.target.closest('a[href^="#/"]');
-      if (!isNewTab || !link) return;
+      if (!link || link.classList.contains('same-tab')) return;
+      const path = link.getAttribute('href').slice(1);
+      const newTab = middle || e.ctrlKey || e.metaKey;
+      const article = path.startsWith('/articles/');
+      if (!newTab && (!article || this.$store.state.Settings.linkMode === 'same')) return;
       e.preventDefault();
       e.stopPropagation();
-      openTab(link.getAttribute('href').slice(1));
+      if (article) follow(this, path, newTab);
+      else openTab(path);
     };
-    document.addEventListener('click', this.openInTab, true);
-    document.addEventListener('auxclick', this.openInTab, true);
+    // מקש המחיקה (Backspace) חוזר אחורה, חוץ מאשר בזמן הקלדה
+    this.keyHandler = e => {
+      const el = e.target;
+      const typing = el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+      if (e.key === 'Backspace' && !typing) {
+        e.preventDefault();
+        go(-1);
+      }
+    };
+    this.back = () => go(-1);
+    this.forward = () => go(1);
+    document.addEventListener('click', this.linkHandler, true);
+    document.addEventListener('auxclick', this.linkHandler, true);
+    document.addEventListener('keydown', this.keyHandler);
+    window.addEventListener('nav-back', this.back);
+    window.addEventListener('nav-forward', this.forward);
   },
   beforeDestroy() {
-    document.removeEventListener('click', this.openInTab, true);
-    document.removeEventListener('auxclick', this.openInTab, true);
+    document.removeEventListener('click', this.linkHandler, true);
+    document.removeEventListener('auxclick', this.linkHandler, true);
+    document.removeEventListener('keydown', this.keyHandler);
+    window.removeEventListener('nav-back', this.back);
+    window.removeEventListener('nav-forward', this.forward);
   },
 };
 </script>

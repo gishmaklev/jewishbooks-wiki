@@ -23,6 +23,14 @@ export default {
       throw err;
     }
   },
+  async readAsync(key) {
+    try {
+      return await fs.promises.readFile(fileFor(key), 'utf8');
+    } catch (err) {
+      if (err.code === 'ENOENT') return null;
+      throw err;
+    }
+  },
   write(key, content) {
     const file = fileFor(key);
     fs.writeFileSync(file + '.tmp', content || '', 'utf8');

@@ -203,6 +203,29 @@ export default class wikiAPI {
   /**
    * קבלת תוכן של דפים לפי שמות. דפים שאינם קיימים פשוט לא יוחזרו.
    */
+  // שמות הדפים שמשתמש ערך (עד 10,000 העריכות האחרונות)
+  getUserPages = async user => {
+    const titles = new Set();
+    let continuation = null;
+    let calls = 0;
+    do {
+      const params = {
+        action: 'query',
+        list: 'usercontribs',
+        ucuser: user,
+        ucprop: 'title',
+        uclimit: 'max',
+        ...(continuation || {}),
+      };
+      const response = await new Promise((resolve, reject) => {
+        this.Bot.api.call(params, (err, info, next) => (err ? reject(err) : resolve({ info, next })));
+      });
+      ((response.info && response.info.usercontribs) || []).forEach(c => titles.add(c.title));
+      continuation = response.next || null;
+    } while (continuation && ++calls < 20);
+    return [...titles];
+  };
+
   getArticlesByTitles = async titles => {
     const unique = [...new Set(titles.filter(Boolean))];
     const results = [];
@@ -310,22 +333,23 @@ export default class wikiAPI {
     });
   });
 
+  // כל שמות הדפים במרחב שם מסוים
+  listTitles = apnamespace =>
+    new Promise((resolve, reject) => {
+      this.Bot.getAll(
+        { action: 'query', list: 'allpages', apnamespace, aplimit: 'max' },
+        'allpages',
+        (err, pages) => (err ? reject(err) : resolve((pages || []).map(p => p.title)))
+      );
+    });
+
   // רשימת דפי השיחה הקיימים באתר (נשמרת ל-10 דקות)
   getTalkIndex = () => {
     if (this.talkIndex && Date.now() - this.talkIndexAt < 600000) return this.talkIndex;
 
-    const list = apnamespace =>
-      new Promise((resolve, reject) => {
-        this.Bot.getAll(
-          { action: 'query', list: 'allpages', apnamespace, aplimit: 'max' },
-          'allpages',
-          (err, pages) => (err ? reject(err) : resolve(pages || []))
-        );
-      });
-
     this.talkIndexAt = Date.now();
-    this.talkIndex = Promise.all([1, 5, 15].map(list))
-      .then(lists => new Set([].concat(...lists).map(p => p.title)))
+    this.talkIndex = Promise.all([1, 5, 15].map(this.listTitles))
+      .then(lists => new Set([].concat(...lists)))
       .catch(err => {
         this.talkIndex = null;
         throw err;

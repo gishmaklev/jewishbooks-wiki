@@ -5,6 +5,12 @@
     </h2>
     <p class="text-gray-600">השינויים שהתקבלו בעדכונים מהאתר</p>
 
+    <div class="flex mt-3">
+      <button class="px-4 py-2 rounded-r" :class="mine ? 'bg-gray-300' : 'bg-indigo-600 text-white'" @click="mine = false">כל העורכים</button>
+      <button class="px-4 py-2 rounded-l" :class="mine ? 'bg-indigo-600 text-white' : 'bg-gray-300'" @click="showMine">דפים שערכתי</button>
+    </div>
+    <p v-if="mine" class="mt-2 text-sm text-gray-600">{{ notice }}</p>
+
     <div class="flex items-center justify-between mt-3">
       <label><input type="checkbox" v-model="hideBots" class="ml-2 form-checkbox" />הסתר עריכות בוטים</label>
       <button v-if="(history || []).length" @click="clear" class="text-sm text-red-600">נקה רשימה</button>
@@ -21,6 +27,10 @@
             <span class="mr-2 text-sm" :class="size(item) >= 0 ? 'text-green-600' : 'text-red-600'" dir="ltr">
               ({{ size(item) >= 0 ? '+' : '' }}{{ size(item) }} תווים)
             </span>
+            <div v-if="editor(item)" class="text-sm text-gray-700">
+              עודכן על ידי
+              <button class="font-bold text-blue-700" @click="userTalk(editor(item), $event)">{{ editor(item) }}</button>
+            </div>
           </div>
           <button @click="toggle(item.key)" class="px-3 py-1 text-sm text-indigo-700 bg-indigo-100 rounded">
             {{ open === item.key ? 'סגור' : 'השוואה' }}
@@ -67,17 +77,22 @@ import openPage from '../helpers/openPage';
 import contentStore from '../helpers/contentStore';
 import diffRows from '../helpers/diff';
 import { articleRoute } from '../helpers/talk';
+import { refreshMyPages } from '../helpers/jobs';
 
 export default {
   name: 'RecentChanges',
   data() {
-    return { open: null, hideBots: true };
+    return { open: null, hideBots: true, mine: false, notice: '' };
   },
   computed: {
-    ...mapState('Articles', ['history']),
+    ...mapState('Articles', ['history', 'myPages']),
+    ...mapState('App', ['online']),
     visible() {
+      const own = new Set(this.myPages || []);
       return (this.history || []).filter(
-        item => !this.hideBots || !item.edits.length || item.edits.some(e => !e.bot)
+        item =>
+          (!this.mine || own.has(item.title)) &&
+          (!this.hideBots || !item.edits.length || item.edits.some(e => !e.bot))
       );
     },
     days() {
@@ -104,6 +119,25 @@ export default {
     },
   },
   methods: {
+    editor(item) {
+      const names = [...new Set(item.edits.map(e => e.user).filter(Boolean))];
+      return names.length ? names[0] : item.lastUser;
+    },
+    async showMine() {
+      this.mine = true;
+      if (!this.online) {
+        this.notice = 'אין חיבור - מוצג לפי הרשימה שנשמרה.';
+        return;
+      }
+      this.notice = 'בודק אילו דפים ערכת...';
+      try {
+        await refreshMyPages(this.$store, this.$wiki);
+        this.notice = `ערכת באתר ${(this.myPages || []).length} דפים. מוצגים השינויים בהם מתוך הדפים השמורים במחשב.`;
+      } catch (err) {
+        console.error(err);
+        this.notice = 'לא ניתן היה לקבל את רשימת העריכות שלך.';
+      }
+    },
     route(item) {
       return articleRoute(item.title, item.id);
     },

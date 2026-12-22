@@ -2,6 +2,8 @@
 import Vue from 'vue';
 import contentStore from './contentStore';
 import { isTalk, subjectTitle } from './talk';
+import JewishBooks from './JewishBooks';
+import { downloadTemplates, hasAll } from './templates';
 
 const BATCH = 50;
 const PARALLEL = 4;
@@ -84,8 +86,68 @@ const summary = ({ added, failed, skipped }) =>
   (skipped ? ` ${skipped} כבר היו שמורים.` : '') +
   (failed ? ` ${failed} נכשלו - לחיצה נוספת תנסה אותם שוב.` : '');
 
+const progress = (done, total) => Object.assign(job, { done, total });
+
+async function templatesStep(wiki, always) {
+  if (job.cancelled || (!always && hasAll())) return 0;
+  job.label = 'מוריד תבניות';
+  return downloadTemplates(wiki, progress);
+}
+
 export function downloadPages(store, wiki, ids, label = 'מוריד דפים') {
-  return run(label, async () => summary(await fetchMissing(store, wiki, ids)));
+  return run(label, async () => {
+    await templatesStep(wiki, false);
+    job.label = label;
+    return summary(await fetchMissing(store, wiki, ids));
+  });
+}
+
+export function updateTemplates(wiki) {
+  return run('מוריד תבניות', async () => `עודכנו ${await templatesStep(wiki, true)} תבניות.`);
+}
+
+const ROOT_CATEGORY = 'קטגוריה:עץ קטגוריות ראשי';
+
+export function updateCategoryTree(wiki) {
+  return run('מעדכן את עץ הקטגוריות', async () => {
+    const members = new Map();
+    const queue = [ROOT_CATEGORY];
+    const queued = new Set(queue);
+    let next = 0;
+
+    // שלב א: איסוף כל הקטגוריות, כמה במקביל
+    while (next < queue.length && !job.cancelled) {
+      const batch = queue.slice(next, next + 6);
+      next += batch.length;
+      await Promise.all(
+        batch.map(async title => {
+          const list = await retry(() => wiki.getSubcategories(title));
+          members.set(title, list || []);
+          (list || []).forEach(item => {
+            if (item.type === 'subcat' && !queued.has(item.title)) {
+              queued.add(item.title);
+              queue.push(item.title);
+            }
+          });
+        })
+      );
+      progress(next, queue.length);
+    }
+    if (job.cancelled) return 'עדכון העץ נעצר. העץ הקודם נשאר.';
+
+    // שלב ב: הרכבת העץ, תוך עצירה בקטגוריות מעגליות
+    const assemble = (title, parents) =>
+      (members.get(title) || []).map(item => {
+        if (item.type !== 'subcat') return { ...item };
+        const loop = parents.has(item.title);
+        return { ...item, subcats: loop ? [] : assemble(item.title, new Set(parents).add(item.title)) };
+      });
+    const tree = assemble(ROOT_CATEGORY, new Set([ROOT_CATEGORY]));
+    if (!tree.length) throw new Error('התקבל עץ ריק, העץ הקודם נשאר.');
+
+    JewishBooks.setTree(tree);
+    return `עץ הקטגוריות עודכן: ${JewishBooks.pages.length} דפים.`;
+  });
 }
 
 export function downloadBeitMidrash(store, wiki) {
@@ -98,12 +160,24 @@ export function downloadBeitMidrash(store, wiki) {
   });
 }
 
+// רשימת הדפים שהמשתמש המחובר ערך
+export async function refreshMyPages(store, wiki) {
+  const { user } = store.state.App.auth;
+  if (!user || !user.name) return;
+  const titles = await wiki.getUserPages(user.name.split('@')[0]);
+  store.commit('Articles/SET_MY_PAGES', titles);
+}
+
 export function updatePages(store, wiki) {
   return run('מעדכן שינויים מהאתר', async () => {
     const state = () => store.state.Articles;
     const since = state().lastSuccessfulSyncAt;
     const stamp = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const now = stamp(new Date());
+
+    await templatesStep(wiki, true);
+    job.label = 'מעדכן שינויים מהאתר';
+    progress(0, 0);
 
     const changes = since ? await wiki.getRecentChanges(stamp(new Date(since)), now) : [];
     const edits = new Map();
@@ -122,8 +196,9 @@ export function updatePages(store, wiki) {
 
     const local = new Map(state().articles.map(a => [String(a.id), a]));
     const titles = new Set(state().articles.map(a => a.title));
+    const skipTalk = store.state.Settings.skipTalk;
     const newTalk = changes
-      .filter(c => c.title && isTalk(c.title) && titles.has(subjectTitle(c.title)))
+      .filter(c => !skipTalk && c.title && isTalk(c.title) && titles.has(subjectTitle(c.title)))
       .map(c => String(c.pageid));
     const ids = since ? [...edits.keys()].filter(id => local.has(id)) : [...local.keys()];
     const wanted = [...new Set(ids.concat(newTalk))].filter(id => /^\d+$/.test(id));
@@ -178,7 +253,7 @@ export function updatePages(store, wiki) {
       if (entries.length) store.commit('Articles/ADD_HISTORY', entries);
     });
 
-    if (!state().talkBackfillDone && !job.cancelled) {
+    if (!state().talkBackfillDone && !skipTalk && !job.cancelled) {
       job.label = 'מוריד דפי שיחה';
       // דפים שנשמרו בגרסאות קודמות בלי שם
       const unnamed = state().articles.filter(a => !a.title && /^\d+$/.test(String(a.id)));
@@ -199,6 +274,12 @@ export function updatePages(store, wiki) {
       job.label = 'מעדכן את בית המדרש';
       const pages = await store.dispatch('Articles/listBeitMidrash', wiki);
       await fetchMissing(store, wiki, pages.map(p => p.id));
+    }
+
+    try {
+      await refreshMyPages(store, wiki);
+    } catch (err) {
+      console.error(err);
     }
 
     if (!failed && !protectedPages && !job.cancelled) {

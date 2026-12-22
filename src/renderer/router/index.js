@@ -45,6 +45,21 @@ const router = new Router({
       component: require('@/pages/BeitMidrash').default,
     },
     {
+      path: '/search',
+      name: 'search',
+      component: require('@/pages/SearchPage').default,
+    },
+    {
+      path: '/updates',
+      name: 'updates',
+      component: require('@/pages/Updates').default,
+    },
+    {
+      path: '/forum',
+      name: 'forum',
+      component: require('@/pages/Forum').default,
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: require('@/pages/Settings').default,
